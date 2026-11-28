@@ -1,5 +1,5 @@
 {
-  "description": "Isolated command-hook qualification. Requires the already-authorized user OAuth transport; not a new credential store.",
+  "description": "Optional guarded command-hook adapter. Requires the already-authorized user OAuth transport; not a new credential store.",
   "hooks": {
     "SessionStart": [
       {

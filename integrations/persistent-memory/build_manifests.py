@@ -2,7 +2,7 @@
 from pathlib import Path
 import json, argparse
 ROOT=Path(__file__).resolve().parent
-parser=argparse.ArgumentParser();parser.add_argument('--server',default='neuralsynch_phase_b_qualification');parser.add_argument('--client-id');args=parser.parse_args()
+parser=argparse.ArgumentParser();parser.add_argument('--server',default='neuralsynch');parser.add_argument('--client-id');args=parser.parse_args()
 PROTECTED=r"^(Bash|Write|Edit|exec_command|apply_patch|mcp__.*neuralsynch.*personal_capability)$"
 def write(path,value):
  p=ROOT/path;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(json.dumps(value,indent=2)+'\n')
@@ -15,7 +15,7 @@ for host in ('claude','codex'):
   rule={'hooks':[handler]}
   if name=='PreToolUse':rule['matcher']=PROTECTED
   events[name]=[rule]
- write('hooks/'+host+'-guarded.json',{'description':'Isolated command-hook qualification. Requires the already-authorized user OAuth transport; not a new credential store.','hooks':events})
+ write('hooks/'+host+'-guarded.json',{'description':'Optional guarded command-hook adapter. Requires the already-authorized user OAuth transport; not a new credential store.','hooks':events})
  # Normal automatic continuity uses the host's existing OAuth connection and
  # refresh lifecycle. It does not copy its tokens into a second store.
  connected={}
@@ -28,4 +28,4 @@ for host in ('claude','codex'):
   if host=='codex':handler['additionalContextLimit']=2500
   connected[name]=[{'hooks':[handler]}]
  write('hooks/'+host+'.json',{'description':'Automatic continuity via the host-managed OAuth connection. Connection failures do not establish trusted entry. Existing server action gates remain authoritative.','hooks':connected})
- write('.'+host+'-plugin/plugin.json',{'name':'neuralsynch-continuity','version':'0.1.0','description':'Shared deterministic project continuity for NeuralSynch.','hooks':'./hooks/'+host+'.json'})
+ write('.'+host+'-plugin/plugin.json',{'name':'neuralsynch-continuity','version':'0.2.0','description':'Shared deterministic project continuity for NeuralSynch.','hooks':'./hooks/'+host+'.json'})

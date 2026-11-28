@@ -6,10 +6,9 @@
         "hooks": [
           {
             "type": "mcp_tool",
-            "server": "neuralsynch_phase_b_qualification",
+            "server": "neuralsynch",
             "tool": "continuity_resume",
             "input": {
-              "client_id": "viralbrain",
               "host_mapping": "${cwd}",
               "hook_event": "SessionStart"
             },
@@ -23,10 +22,9 @@
         "hooks": [
           {
             "type": "mcp_tool",
-            "server": "neuralsynch_phase_b_qualification",
+            "server": "neuralsynch",
             "tool": "continuity_resume",
             "input": {
-              "client_id": "viralbrain",
               "host_mapping": "${cwd}",
               "hook_event": "UserPromptSubmit"
             },
@@ -40,10 +38,9 @@
         "hooks": [
           {
             "type": "mcp_tool",
-            "server": "neuralsynch_phase_b_qualification",
+            "server": "neuralsynch",
             "tool": "continuity_checkpoint",
             "input": {
-              "client_id": "viralbrain",
               "host_mapping": "${cwd}",
               "hook_event": "PreCompact",
               "conversation_key": "${session_id}"
@@ -58,10 +55,9 @@
         "hooks": [
           {
             "type": "mcp_tool",
-            "server": "neuralsynch_phase_b_qualification",
+            "server": "neuralsynch",
             "tool": "continuity_checkpoint",
             "input": {
-              "client_id": "viralbrain",
               "host_mapping": "${cwd}",
               "hook_event": "Stop",
               "conversation_key": "${session_id}"
