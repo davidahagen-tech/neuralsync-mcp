@@ -127,6 +127,7 @@ export interface MemoryContext {
 // still pass this shape). The client translates it to smart-close v2 input
 // at the network boundary.
 export interface SessionWriteback {
+  working_session_id?: string;
   session_number: number;
   client_id: string;
   objective: string;
@@ -389,6 +390,21 @@ export class NeuralSynchClient {
       "Authorization": `Bearer ${accessToken}`,
       "apikey": this.publishableKey,
     };
+  }
+
+  async workingSession(
+    clientId: string,
+    operation: string,
+    conversationKey: string,
+    sessionId: string | undefined,
+    accessToken?: string,
+  ): Promise<unknown> {
+    return await this.rpcCall("ns_working_session_v1", {
+      p_client_id: clientId,
+      p_operation: operation,
+      p_conversation_key: conversationKey,
+      p_session_id: sessionId ?? null,
+    }, accessToken);
   }
 
   // ─── Memory packet read — unchanged from v1 (edge function, service_role internal) ──
@@ -745,6 +761,15 @@ export class NeuralSynchClient {
     params: FilterParams = {},
     accessToken?: string,
   ): Promise<any[]> {
+    // The advertised contract accepts plain substrings. The SQL RPC accepts
+    // ILIKE patterns. Preserve callers' explicit % patterns; escape literal
+    // underscores/backslashes when constructing a plain substring pattern.
+    const substring = (value?: string): string | null =>
+      value === undefined
+        ? null
+        : value.includes("%")
+        ? value
+        : "%" + value.replaceAll("\\", "\\\\").replaceAll("_", "\\_") + "%";
     const out = await this.rpcCall("ns_filter_records", {
       p_client_id: clientId,
       p_content_type: params.content_type ?? null,
@@ -752,12 +777,12 @@ export class NeuralSynchClient {
       p_status: params.status ?? null,
       p_tags: params.tags ?? null,
       p_attributes: params.attributes ?? null,
-      p_title_ilike: params.title_ilike ?? null,
-      p_body_ilike: params.body_ilike ?? null,
+      p_title_ilike: substring(params.title_ilike),
+      p_body_ilike: substring(params.body_ilike),
       p_since: params.since ?? null,
       p_until: params.until ?? null,
-      p_order: params.order ?? null,
-      p_limit: params.limit ?? null,
+      p_order: params.order ?? "recent",
+      p_limit: params.limit ?? 50,
     }, accessToken);
     return Array.isArray(out) ? out : [];
   }
@@ -806,6 +831,9 @@ export class NeuralSynchClient {
     const payload = {
       client_id: writeback.client_id,
       session_number: writeback.session_number,
+      ...(writeback.working_session_id
+        ? { working_session_id: writeback.working_session_id }
+        : {}),
       objective: writeback.objective,
       outcome_summary: writeback.outcome_summary,
       decisions_made: normalizedDecisions,
@@ -866,38 +894,19 @@ export class NeuralSynchClient {
   // ─── Single record by id (S251) — full body, no excerpt ──────────────
   //
   // Returns the complete ns_records row, or null when no such row exists.
-  // null is a definitive negative and callers must surface it as one; the
+  // null means unavailable in the authorized population, not global absence; the
   // defect this replaces was an empty result presented as a successful read.
   async getRecordById(
     recordId: string,
     clientId: string,
     accessToken?: string,
   ): Promise<any | null> {
-    try {
-      const url = `${this.baseUrl}/rest/v1/ns_records` +
-        `?id=eq.${encodeURIComponent(recordId)}` +
-        `&client_id=eq.${encodeURIComponent(clientId)}` +
-        `&select=id,title,body,content_type,domain,status,session_number,tags,attributes,created_at,client_id` +
-        `&limit=1`;
-      const res = await fetch(url, {
-        headers: {
-          // service_role — RLS gates ns_records against anon.
-          ...this.userHeaders(accessToken),
-        },
-      });
-      if (!res.ok) {
-        const text = await res.text();
-        throw new Error(`ns_records fetch ${res.status}: ${text}`);
-      }
-      const rows = await res.json();
-      if (!Array.isArray(rows) || rows.length === 0) return null;
-      return rows[0];
-    } catch (error) {
-      console.error("[mcp v3.5] Record fetch by id failed:", error);
-      throw new Error(
-        `Failed to fetch ns_records row: ${(error as Error).message}`,
-      );
-    }
+    // Canonical connector read admission and storage-population resolution.
+    // Direct table RLS/legacy client aliases cannot establish a definitive miss.
+    return await this.rpcCall("ns_connector_record_by_id_v1", {
+      p_client_id: clientId,
+      p_record_id: recordId,
+    }, accessToken);
   }
 
   // ─── Memory stats (fixed table reference) ────────────────────────────
@@ -905,43 +914,54 @@ export class NeuralSynchClient {
     clientId: string = "viralbrain",
     accessToken?: string,
   ): Promise<any> {
+    const unknown = (state: string, error: string) => ({
+      state,
+      error,
+      client_id: clientId,
+      timestamp: new Date().toISOString(),
+      locked_decisions: null,
+      memory_records: null,
+      ns_records: null,
+      session_writebacks: null,
+    });
     try {
-      const queries = [
-        `${this.baseUrl}/rest/v1/ns_locked_decisions?client_id=eq.${clientId}&select=id`,
-        `${this.baseUrl}/rest/v1/ns_records?client_id=eq.${clientId}&select=id`,
-        `${this.baseUrl}/rest/v1/ns_session_writebacks?client_id=eq.${clientId}&select=id`,
-      ];
-      const responses = await Promise.all(
-        queries.map((url) =>
-          fetch(url, {
-            headers: {
-              // S249: service_role — RLS gates these tables against anon.
-              ...this.userHeaders(accessToken),
-              "Prefer": "count=exact",
-              "Range-Unit": "items",
-              "Range": "0-0",
-            },
-          })
-        ),
+      const res = await fetch(
+        `${this.baseUrl}/rest/v1/rpc/ns_substrate_stats_v1`,
+        {
+          method: "POST",
+          headers: {
+            ...this.userHeaders(accessToken),
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ p_client_id: clientId }),
+        },
       );
-      const counts = responses.map((r) => {
-        const cr = r.headers.get("Content-Range");
-        if (!cr) return 0;
-        const total = cr.split("/")[1];
-        return total && total !== "*" ? parseInt(total, 10) : 0;
-      });
-      return {
-        locked_decisions: counts[0] ?? 0,
-        memory_records: counts[1] ?? 0,
-        ns_records: counts[1] ?? 0,
-        session_writebacks: counts[2] ?? 0,
-        client_id: clientId,
-        timestamp: new Date().toISOString(),
-      };
+      if (!res.ok) {
+        return unknown(
+          res.status === 401 || res.status === 403
+            ? "access_denied"
+            : "upstream_error",
+          `HTTP ${res.status}`,
+        );
+      }
+      const stats = await res.json();
+      const counts = [
+        stats.ns_records,
+        stats.session_writebacks,
+        stats.locked_decisions,
+      ];
+      if (
+        !["verified", "no_records"].includes(stats.state) ||
+        !counts.every((n) => Number.isSafeInteger(n) && n >= 0) ||
+        (stats.state === "no_records") !== counts.every((n) => n === 0)
+      ) {
+        return unknown("upstream_error", "Invalid statistics response");
+      }
+      return stats;
     } catch (error) {
-      console.error("[mcp v3.4] Memory stats failed:", error);
-      throw new Error(
-        `Failed to get memory stats: ${(error as Error).message}`,
+      return unknown(
+        accessToken ? "upstream_error" : "access_denied",
+        accessToken ? "Statistics unavailable" : "Authentication required",
       );
     }
   }

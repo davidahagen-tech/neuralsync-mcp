@@ -1,0 +1,4 @@
+interface:
+  display_name: "Continue a NeuralSynch project"
+  short_description: "Resume a project and preserve structured progress"
+  default_prompt: "Use $continue-project to resume my registered NeuralSynch project."

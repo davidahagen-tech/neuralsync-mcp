@@ -53,6 +53,7 @@ const POST_MEMORY_15 = [
 // Of the post-memory tools, these are read-only; the rest perform governed
 // writes and must NOT advertise readOnlyHint: true.
 const READ_ONLY_TOOLS = new Set([
+  "personal_result",
   'get_record_by_id',
   'custody_resolve_alias',
   'custody_get_metadata',
@@ -68,8 +69,8 @@ Deno.test('the original 12 memory tools are still exactly 12', () => {
   assertEquals(MEMORY_TOOLS_SCHEMA.map((t: any) => t.name), ORIGINAL_12);
 });
 
-Deno.test('total advertised tool count is 27', () => {
-  assertEquals(ALL_TOOLS_SCHEMA.length, 27);
+Deno.test('existing tools plus Personal capability, complete result and workflow adapters', () => {
+  assertEquals(ALL_TOOLS_SCHEMA.length, 34);
   assertEquals(MEMORY_TOOLS_SCHEMA.length + RECORD_TOOLS_SCHEMA.length + CUSTODY_TOOLS_SCHEMA.length, 27);
   assertEquals(CUSTODY_TOOLS_SCHEMA.length, 14);
 });
@@ -85,7 +86,7 @@ Deno.test('original 12 occupy the first 12 slots and are deep-equal, unmodified'
 });
 
 Deno.test('the 15 non-memory tools are present, after the original 12, in order', () => {
-  assertEquals(ALL_TOOLS_SCHEMA.slice(12).map((t: any) => t.name), POST_MEMORY_15);
+  assertEquals(ALL_TOOLS_SCHEMA.slice(12,27).map((t: any) => t.name), POST_MEMORY_15);
 });
 
 Deno.test('no duplicate tool names', () => {

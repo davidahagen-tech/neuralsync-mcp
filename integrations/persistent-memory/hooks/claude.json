@@ -1,0 +1,75 @@
+{
+  "description": "Automatic continuity via the host-managed OAuth connection. Connection failures do not establish trusted entry. Existing server action gates remain authoritative.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "neuralsynch_phase_b_qualification",
+            "tool": "continuity_resume",
+            "input": {
+              "client_id": "viralbrain",
+              "host_mapping": "${cwd}",
+              "hook_event": "SessionStart"
+            },
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "neuralsynch_phase_b_qualification",
+            "tool": "continuity_resume",
+            "input": {
+              "client_id": "viralbrain",
+              "host_mapping": "${cwd}",
+              "hook_event": "UserPromptSubmit"
+            },
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "neuralsynch_phase_b_qualification",
+            "tool": "continuity_checkpoint",
+            "input": {
+              "client_id": "viralbrain",
+              "host_mapping": "${cwd}",
+              "hook_event": "PreCompact",
+              "conversation_key": "${session_id}"
+            },
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "neuralsynch_phase_b_qualification",
+            "tool": "continuity_checkpoint",
+            "input": {
+              "client_id": "viralbrain",
+              "host_mapping": "${cwd}",
+              "hook_event": "Stop",
+              "conversation_key": "${session_id}"
+            },
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

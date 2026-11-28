@@ -54,10 +54,14 @@ export function passwordRecoveryResponse(): Response {
   <script type="module" nonce="${nonce}">
     import { createClient } from "https://esm.sh/@supabase/supabase-js@2.114.0";
 
+    const recoveryFragment = new URLSearchParams(location.hash.slice(1));
+    const directRecovery = recoveryFragment.get("type") === "recovery" && recoveryFragment.has("token_hash");
+    const recoveryToken = directRecovery ? recoveryFragment.get("token_hash") : null;
+    if (directRecovery) history.replaceState({}, "", location.pathname);
     const supabase = createClient(${scriptValue(supabaseUrl)}, ${
     scriptValue(publishableKey)
   }, {
-      auth: { persistSession: true, detectSessionInUrl: true, autoRefreshToken: true, flowType: "pkce" }
+      auth: { persistSession: true, detectSessionInUrl: !directRecovery, autoRefreshToken: true, flowType: "pkce" }
     });
     const designatedEmail = ${scriptValue(recoveryEmail)};
     const resetUrl = location.origin + "/auth/reset-password";
@@ -81,13 +85,32 @@ export function passwordRecoveryResponse(): Response {
     }
 
     supabase.auth.onAuthStateChange((event, session) => {
-      if (event === "PASSWORD_RECOVERY" || (session && location.hash)) {
+      if (!directRecovery && (event === "PASSWORD_RECOVERY" || (session && location.hash))) {
         showPasswordForm();
       }
     });
 
+    if (directRecovery) {
+      requestForm.classList.add("hidden");
+      status.textContent = "Verifying your isolated recovery session…";
+      try {
+        if (!recoveryToken || !/^[a-f0-9]{32,128}$/i.test(recoveryToken)) throw new Error("Invalid recovery credential.");
+        const { data, error } = await supabase.auth.verifyOtp({token_hash: recoveryToken, type: "recovery"});
+        if (error) throw error;
+        const verified = await supabase.auth.getUser();
+        if (verified.error || verified.data.user?.id !== "e608188a-8615-4901-a840-2d8a13e46af6" ||
+            verified.data.user.email !== designatedEmail || data.user?.id !== verified.data.user.id) {
+          await supabase.auth.signOut({scope: "local"});
+          throw new Error("The isolated Owner identity could not be verified.");
+        }
+        showPasswordForm();
+      } catch {
+        status.textContent = "Recovery could not be verified.";
+        showMessage("This one-time recovery is unavailable. No password was changed.");
+      }
+    }
     const { data: initial } = await supabase.auth.getSession();
-    if (initial.session && (location.hash || location.search.includes("code="))) {
+    if (!directRecovery && initial.session && (location.hash || location.search.includes("code="))) {
       showPasswordForm();
     }
 

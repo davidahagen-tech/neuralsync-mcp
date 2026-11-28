@@ -82,12 +82,9 @@ export async function authenticateMCPRequest(
       }
     }
   }
-  if (tenantRoles.size === 0) {
-    throw new MCPAuthError(
-      403,
-      "The authenticated user has no active NeuralSynch tenant membership.",
-    );
-  }
+  // Personal subscribers need not have organizational membership. Membership
+  // still gates every memory/custody tool in bindToolArguments; the Personal
+  // endpoint separately verifies current session, OAuth client and entitlement.
 
   return {
     userId: user.id,
@@ -137,12 +134,46 @@ export function bindToolArguments(
       args.client_id.length > 0
     ? args.client_id
     : undefined;
+  const continuity = toolName.startsWith("continuity_");
+  if (continuity && args.client_id !== undefined && !explicitClientId) {
+    throw new MCPAuthError(403, "Invalid continuity tenant selection.");
+  }
+  // Only a scope candidate, never an entitlement. SQL resolves the actual
+  // subscriber row and reuses the current Personal runtime/OAuth gate.
+  const personalCandidate = continuity && explicitClientId !== undefined &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+      .test(principal.userId) &&
+    explicitClientId ===
+      `personal.${principal.userId.toLowerCase().replaceAll("-", "")}`;
+  const resolvePersonal = continuity && !explicitClientId &&
+    principal.tenantRoles.size === 0;
   const derivesCustodyScope = CUSTODY_REFERENCE_SCOPED_TOOLS.has(toolName) &&
     explicitClientId === undefined;
-  const requested = fetchPacketId ??
-    (explicitClientId ? explicitClientId : defaultClientIdForTool(toolName));
+  if (
+    continuity && !explicitClientId && principal.tenantRoles.size > 1
+  ) {
+    throw new MCPAuthError(
+      403,
+      "Select an authorized tenant for continuity; no default tenant was assumed.",
+    );
+  }
+  const requested =
+    (continuity && !explicitClientId
+      ? principal.tenantRoles.keys().next().value
+      : undefined) ??
+      fetchPacketId ??
+      (explicitClientId ? explicitClientId : defaultClientIdForTool(toolName));
 
-  if (!derivesCustodyScope) {
+  if (
+    !derivesCustodyScope && !personalCandidate && !resolvePersonal &&
+    ![
+      "personal_capability",
+      "personal_result",
+      "personal_workflow",
+      "personal_commitment",
+      "personal_companion",
+    ].includes(toolName)
+  ) {
     if (!principal.tenantRoles.has(requested)) {
       throw new MCPAuthError(
         403,
@@ -152,6 +183,9 @@ export function bindToolArguments(
 
     args.client_id = requested;
     if (fetchPacketId !== undefined) args.id = requested;
+  }
+  if (personalCandidate || resolvePersonal) {
+    args.client_id = explicitClientId ?? null;
   }
   // Internal-only transport value. It is not part of any advertised schema
   // and is consumed only when calling JWT-protected Edge Functions.
