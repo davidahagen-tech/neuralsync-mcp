@@ -46,6 +46,8 @@ import {
 } from "./auth.ts";
 import { oauthConsentResponse } from "./oauth-consent.ts";
 import { passwordRecoveryResponse } from "./password-recovery.ts";
+import { companionConnectResponse } from "./companion-connect.ts";
+import { companionAfterCheckpoint } from "./browser-companion.ts";
 
 export interface MCPRequest {
   jsonrpc: string;
@@ -289,12 +291,15 @@ export class MCPServer {
         name,
         arguments: boundArgs,
       });
+      const companion = !result.isError && ['continuity_checkpoint','continuity_update'].includes(name)
+        ? await companionAfterCheckpoint(boundArgs) : {content:[]};
       return {
         jsonrpc: "2.0",
         id: request.id,
         result: {
           content: [
             ...result.content,
+            ...companion.content,
             ...(name.startsWith("continuity_")
               ? []
               : await assignmentIndication(name, boundArgs, principal)),
@@ -361,6 +366,7 @@ export class MCPServer {
     }
 
     const url = new URL(request.url);
+    if(request.method==='GET' && url.pathname==='/companion/connect' && !url.search) return companionConnectResponse();
     const isMcpPath = url.pathname === "/" || url.pathname === "/mcp";
     const resourceUrl = Deno.env.get("MCP_RESOURCE_URL") ?? `${url.origin}/mcp`;
     const resourceMetadataUrl =

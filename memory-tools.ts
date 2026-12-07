@@ -141,6 +141,8 @@ export class MemoryToolHandler {
           return await callPersonalResult(tool.arguments);
         case "personal_companion":
           return await callPersonalCompanion(tool.arguments);
+        case "personal_companion_connect":
+          return await callBrowserCompanion(tool.arguments);
         case "personal_capability":
           return await callPersonalCapability(tool.arguments);
         case "continuity_resume":
@@ -1437,6 +1439,7 @@ export const ALL_TOOLS_SCHEMA = [
   ...PERSONAL_TOOLS_SCHEMA,
   PERSONAL_RESULT_SCHEMA,
   PERSONAL_COMPANION_SCHEMA,
+  BROWSER_COMPANION_SCHEMA,
   PERSONAL_WORKFLOW_SCHEMA,
   PERSONAL_COMMITMENT_SCHEMA,
   COMMITMENT_SCHEMA,
@@ -1448,3 +1451,4 @@ import {
   callPersonalCompanion,
   PERSONAL_COMPANION_SCHEMA,
 } from "./personal-companion.ts";
+import {callBrowserCompanion,BROWSER_COMPANION_SCHEMA} from "./browser-companion.ts";

@@ -5,7 +5,9 @@ export const PERSONAL_COMPANION_SCHEMA = {
  description:'Open the NeuralSynch companion. Empty entrypoint arguments never identify a conversation or authorize intelligence access. Remains unbound until the existing authenticated association is verified.',
  inputSchema:{type:'object',properties:{},additionalProperties:false},
  annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false},
- _meta:{ui:{resourceUri:COMPANION_RESOURCE.uri,visibility:['app']},'openai/ui':{entrypoints:[{type:'thread'}]}}
+ // Keep the accepted app-only handler/resource. A private data tool must not
+ // advertise automatic widget rendering to ChatGPT (documented host rejection).
+ _meta:{ui:{visibility:['app']}}
 };
 export function callPersonalCompanion(args:Record<string,unknown>):MCPToolResult {
  if(typeof args.__access_token!=='string'||!args.__access_token||Object.keys(args).length!==0)return {content:[{type:'text',text:'Companion connection unavailable.'}],isError:true};

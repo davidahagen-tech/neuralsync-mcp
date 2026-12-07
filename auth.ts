@@ -172,6 +172,7 @@ export function bindToolArguments(
       "personal_workflow",
       "personal_commitment",
       "personal_companion",
+      "personal_companion_connect",
     ].includes(toolName)
   ) {
     if (!principal.tenantRoles.has(requested)) {
