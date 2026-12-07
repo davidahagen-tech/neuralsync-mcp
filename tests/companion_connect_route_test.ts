@@ -6,9 +6,8 @@ import { MCPServer } from "../mcp-protocol.ts";
 const request = (path: string, method = "GET") =>
   new MCPServer().handleHTTP(new Request(`https://example.test${path}`, { method }));
 
-Deno.test("Companion bridge accepts only its empty query or exact ChatGPT tracking suffix", async () => {
-  for (const suffix of ["", "?utm_source=chatgpt.com"]) {
-    const response = await request(`/companion/connect${suffix}`);
+Deno.test("Canonical Companion bridge retains its security headers and fragment clearing", async () => {
+    const response = await request("/companion/connect");
     assertEquals(response.status, 200);
     assert(response.headers.get("Content-Type")?.includes("text/html"));
     assertEquals(response.headers.get("Cache-Control"), "no-store");
@@ -18,7 +17,17 @@ Deno.test("Companion bridge accepts only its empty query or exact ChatGPT tracki
     assert(html.includes("history.replaceState(null,'',location.pathname)"));
     assert(html.indexOf("history.replaceState") < html.indexOf("chrome.runtime.sendMessage"));
     assert(!html.includes("utm_source"));
-  }
+});
+
+Deno.test("Exact ChatGPT tracking suffix redirects to the installed extension's canonical address", async () => {
+  const response = await request("/companion/connect?utm_source=chatgpt.com#receipt=synthetic-test-only&request=synthetic-test-only");
+  assertEquals(response.status, 303);
+  // A fragment-free Location inherits the browser fragment (RFC 9110 10.2.2).
+  // Neither the receipt nor a caller-controlled destination enters the response.
+  assertEquals(response.headers.get("Location"), "/companion/connect");
+  assertEquals(response.headers.get("Cache-Control"), "no-store");
+  assertEquals(response.headers.get("Referrer-Policy"), "no-referrer");
+  assertEquals(await response.text(), "");
 });
 
 Deno.test("Companion bridge rejects arbitrary, duplicate and additional query parameters", async () => {

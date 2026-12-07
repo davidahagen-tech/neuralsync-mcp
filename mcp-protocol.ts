@@ -366,7 +366,12 @@ export class MCPServer {
     }
 
     const url = new URL(request.url);
-    if(request.method==='GET' && url.pathname==='/companion/connect' && (!url.search || url.search==='?utm_source=chatgpt.com')) return companionConnectResponse();
+    if(request.method==='GET' && url.pathname==='/companion/connect') {
+      // Load the exact URL allowed by the installed extension. The browser
+      // preserves the fragment across this fixed same-origin redirect.
+      if(url.search==='?utm_source=chatgpt.com') return new Response(null,{status:303,headers:{'Location':'/companion/connect','Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
+      if(!url.search) return companionConnectResponse();
+    }
     const isMcpPath = url.pathname === "/" || url.pathname === "/mcp";
     const resourceUrl = Deno.env.get("MCP_RESOURCE_URL") ?? `${url.origin}/mcp`;
     const resourceMetadataUrl =
