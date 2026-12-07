@@ -366,7 +366,7 @@ export class MCPServer {
     }
 
     const url = new URL(request.url);
-    if(request.method==='GET' && url.pathname==='/companion/connect' && !url.search) return companionConnectResponse();
+    if(request.method==='GET' && url.pathname==='/companion/connect' && (!url.search || url.search==='?utm_source=chatgpt.com')) return companionConnectResponse();
     const isMcpPath = url.pathname === "/" || url.pathname === "/mcp";
     const resourceUrl = Deno.env.get("MCP_RESOURCE_URL") ?? `${url.origin}/mcp`;
     const resourceMetadataUrl =
