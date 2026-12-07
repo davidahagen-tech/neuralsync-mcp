@@ -131,3 +131,16 @@ Deno.test("authenticated MCP JSON-RPC call returns complete feature text in the 
     globalThis.fetch = old;
   }
 });
+
+Deno.test('Personal Bank read preserves final PM1 opaque references and exact payload without a session operation',async()=>{
+ assertEquals(PERSONAL_TOOLS_SCHEMA[0].inputSchema.properties.operation.enum.includes('bank'),true);
+ for(const key of ['chatgpt:'+ 'x'.repeat(66),'conversation:'+ 'y'.repeat(31),'Legacy-UUID-11111111-1111-4111-8111-111111111111','quote"\\Unicode🙂']){
+  const payload={action:'bank_search',query:'existing authorized intelligence',offset:0};let calls=0;
+  const result=await callPersonalCapability(bindToolArguments('personal_capability',{operation:'bank',conversation_key:key,payload},principal),async(_u,init)=>{calls++;assertEquals(JSON.parse(String(init?.body)),{operation:'bank',conversation_key:key,payload});return Response.json({schema:'neuralsynch.personal-bank.v1',provider_called:false,durable_admission:false});});
+  assertEquals(calls,1);assertEquals(result.isError,false);
+ }
+ for(const key of ['', ' '.repeat(3),'x'.repeat(201),null,17,{}]){
+  let calls=0,denied=false;try{await callPersonalCapability(bindToolArguments('personal_capability',{operation:'bank',conversation_key:key,payload:{}},principal),async()=>{calls++;return Response.json({});});}catch{denied=true;}
+  assertEquals(denied,true);assertEquals(calls,0);
+ }
+});

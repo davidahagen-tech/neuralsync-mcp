@@ -4,22 +4,29 @@ import {
 } from "./auth.ts";
 import type { MCPToolResult } from "./memory-tools.ts";
 
+/** The final PM-1 provider reference is opaque text, not a browser URL UUID. */
+export function personalConversationReference(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0 && value.length <= 200;
+}
+
 export const PERSONAL_TOOLS_SCHEMA = [{
   name: "personal_capability",
   description:
-    "Invoke the same governed NeuralSynch Personal capabilities used by Axiom and return the complete result here. Requires a qualified OAuth client and current Personal entitlement. First use session with a stable conversation_key UUID. context accepts prompt and expectedVersion for provider-free governed context retrieval; its complete result and current server receipt do not prove host application. invoke accepts prompt and expectedVersion for Recall, Related, Predict, Research, Deep Research, Verify, Challenger, Humanizer, Intelligence Update and Visualize. Preserve the same expectedVersion on a retry; result recovers without provider execution or NUU debit. concept develops versioned Concept Lab workspaces for Personal and higher applicable plans, with explicit assessment and customer decisions. report, intake and save reuse their existing explicit governed contracts; a job status is not its completed output. After a completed invocation, use personal_result with its delivery.request_key to open the complete verified hosted viewer without model-side assembly. Never present a partial/status response as a complete result. Does not grant authority, activate a trial or admit intelligence without explicit consent.",
+    "Invoke the same governed NeuralSynch Personal capabilities used by Axiom and return the complete result here. Requires a qualified OAuth client and current Personal entitlement. Reuse the exact existing PM-1 conversation_key (opaque text, 1..200 characters). The read-only bank operation accepts {action:bank_search,query,offset} or {action:bank_record,record_id}; it returns genuine authorized Personal records without creating an execution session, invoking a provider or debiting NUU. First use session only for execution capabilities. context accepts prompt and expectedVersion for provider-free governed context retrieval; its complete result and current server receipt do not prove host application. invoke accepts prompt and expectedVersion for Recall, Related, Predict, Research, Deep Research, Verify, Challenger, Humanizer, Intelligence Update and Visualize. Preserve the same expectedVersion on a retry; result recovers without provider execution or NUU debit. concept develops versioned Concept Lab workspaces for Personal and higher applicable plans, with explicit assessment and customer decisions. report, intake and save reuse their existing explicit governed contracts; a job status is not its completed output. After a completed invocation, use personal_result with its delivery.request_key to open the complete verified hosted viewer without model-side assembly. Never present a partial/status response as a complete result. Does not grant authority, activate a trial or admit intelligence without explicit consent.",
   inputSchema: {
     type: "object",
     additionalProperties: false,
     properties: {
       operation: {
         type: "string",
-        enum: ["session", "context", "invoke", "result", "report", "intake", "save", "concept", "commitment"],
+        enum: ["session", "context", "invoke", "result", "report", "intake", "save", "concept", "commitment", "bank"],
       },
       conversation_key: {
         type: "string",
+        minLength: 1,
+        maxLength: 200,
         description:
-          "Stable UUID for this originating conversation. Reuse it for invocation, recovery and retries.",
+          "Exact existing PM-1 reference for this originating conversation. Preserve it unchanged for invocation, recovery and retries; do not substitute a browser URL identifier.",
       },
       payload: {
         type: "object",
@@ -46,6 +53,7 @@ export async function callPersonalCapability(
     throw new Error("Authenticated Personal OAuth session required.");
   }
   if (
+    !personalConversationReference(args.conversation_key) ||
     Object.keys(args).some((k) =>
       !["operation", "conversation_key", "payload"].includes(k)
     )

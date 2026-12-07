@@ -1,4 +1,4 @@
-import { callPersonalCapability } from "./personal-tools.ts";
+import { callPersonalCapability, personalConversationReference } from "./personal-tools.ts";
 import type { MCPToolResult } from "./memory-tools.ts";
 import { RESULT_RESOURCE } from "./result-view.ts";
 
@@ -11,7 +11,7 @@ export const PERSONAL_RESULT_SCHEMA = {
     type: "object",
     additionalProperties: false,
     properties: {
-      conversation_key: { type: "string", format: "uuid" },
+      conversation_key: { type: "string", minLength: 1, maxLength: 200 },
       concept_id: {type:"string",format:"uuid"},
       version: {type:"integer",minimum:1},
       format: {type:"string",enum:["canonical","docx","pdf"]},
@@ -45,10 +45,7 @@ export async function callPersonalResult(
     Object.keys(args).some((k) =>
       !["conversation_key", "request_key"].includes(k)
     ) ||
-    typeof args.conversation_key !== "string" ||
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-      args.conversation_key,
-    ) ||
+    !personalConversationReference(args.conversation_key) ||
     typeof args.request_key !== "string" || !args.request_key ||
     args.request_key.length > 200 || typeof args.__access_token !== "string"
   ) return denied("CLIENT_CONTEXT_REJECTED");
@@ -145,7 +142,7 @@ async function callConceptResult(args: Record<string, unknown>, fetcher: typeof 
   const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const format=args.format??"canonical";
   if(Object.keys(args).some(k=>!["conversation_key","concept_id","version","format"].includes(k)) ||
-    !uuid.test(String(args.conversation_key)) || !uuid.test(String(args.concept_id)) ||
+    !personalConversationReference(args.conversation_key) || !uuid.test(String(args.concept_id)) ||
     !Number.isSafeInteger(args.version) || Number(args.version)<1 || !["canonical","docx","pdf"].includes(String(format)) ||
     typeof args.__access_token!=="string") return fail("CLIENT_CONTEXT_REJECTED");
   const call=async(operation:string,payload:Record<string,unknown>)=>{

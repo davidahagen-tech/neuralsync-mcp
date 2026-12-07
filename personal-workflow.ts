@@ -1,4 +1,4 @@
-import { callPersonalCapability } from "./personal-tools.ts";
+import { callPersonalCapability, personalConversationReference } from "./personal-tools.ts";
 import {
   blueprintRequestId,
   conceptWorkflow,
@@ -16,7 +16,7 @@ export const PERSONAL_WORKFLOW_SCHEMA = {
     type: "object",
     additionalProperties: false,
     properties: {
-      conversation_key: { type: "string", format: "uuid" },
+      conversation_key: { type: "string", minLength: 1, maxLength: 200 },
       concept_id: { type: "string", format: "uuid" },
       version: { type: "integer", minimum: 1 },
       action: { type: "string", enum: ["status", "advance"] },
@@ -64,7 +64,7 @@ export async function callPersonalWorkflow(
     Object.keys(args).some((k) =>
       !["conversation_key", "concept_id", "version", "action", "stage"]
         .includes(k)
-    ) || !uuid.test(String(args.conversation_key)) ||
+    ) || !personalConversationReference(args.conversation_key) ||
     !uuid.test(String(args.concept_id)) ||
     !Number.isSafeInteger(args.version) || Number(args.version) < 1 ||
     !["status", "advance"].includes(String(args.action)) ||

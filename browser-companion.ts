@@ -56,7 +56,13 @@ export async function companionAfterCheckpoint(args:Record<string,unknown>,fetch
   const claims=JSON.parse(atob(args.__access_token.split('.')[1].replaceAll('-','+').replaceAll('_','/')));
   if(claims.client_id!=='2d05bc1c-bd7a-4c6c-b142-787a49b2f48f')return {content:[]};
   const base=Deno.env.get('SUPABASE_URL')??DEFAULT_SUPABASE_URL;
-  await fetcher(`${base}/rest/v1/rpc/ns_browser_companion_refresh_source_v1`,{method:'POST',redirect:'error',signal:AbortSignal.timeout(1500),headers:{Authorization:`Bearer ${args.__access_token}`,apikey:Deno.env.get('SUPABASE_PUBLISHABLE_KEY')??DEFAULT_SUPABASE_PUBLISHABLE_KEY,'Content-Type':'application/json'},body:JSON.stringify({p_conversation_key:args.conversation_key})});
+  const refresh=await fetcher(`${base}/rest/v1/rpc/ns_browser_companion_refresh_source_v1`,{method:'POST',redirect:'error',signal:AbortSignal.timeout(1500),headers:{Authorization:`Bearer ${args.__access_token}`,apikey:Deno.env.get('SUPABASE_PUBLISHABLE_KEY')??DEFAULT_SUPABASE_PUBLISHABLE_KEY,'Content-Type':'application/json'},body:JSON.stringify({p_conversation_key:args.conversation_key})});
+  if(!refresh.ok)return {content:[]};
+  const text=await refresh.text();if(text.length>1000)return {content:[]};
+  const status=JSON.parse(text);
+  // Advisory only. Issue still checks the exact current authority and pending
+  // request independently. Absent, malformed or denied status never issues.
+  if(status?.schema!=='neuralsynch.companion-source-refresh.v1'||status.provider_called!==false||status.pending_browser!==true)return {content:[]};
   const input:Record<string,unknown>={conversation_key:args.conversation_key,...(args.project_key?{project_key:args.project_key}:{})};
   Object.defineProperty(input,'__access_token',{value:args.__access_token});
   const result=await callBrowserCompanion(input,fetcher,true);

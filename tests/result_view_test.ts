@@ -39,3 +39,34 @@ for(const format of ['canonical','docx','pdf'])for(const revoke of [false,true,"
  const v=r._meta?.['neuralsynch/result']as any;assertEquals(v.delivery.byte_length,bytes.length);assertEquals(v.format,format);assertEquals(r.content[0].text.includes('Actual binary'),false);
  assertEquals(format==='canonical'?v.payload:atob(v.payload),new TextDecoder().decode(bytes));
 });
+
+Deno.test('PM1 opaque references reach existing result, workflow and Task Secretary controllers unchanged',async()=>{
+ const {callPersonalWorkflow,PERSONAL_WORKFLOW_SCHEMA}=await import('../personal-workflow.ts');
+ const {callPersonalCommitment,PERSONAL_COMMITMENT_SCHEMA}=await import('../personal-commitments.ts');
+ const {PERSONAL_RESULT_SCHEMA}=await import('../personal-result.ts');
+ const concept='11111111-1111-4111-8111-111111111111';
+ for(const schema of [PERSONAL_WORKFLOW_SCHEMA,PERSONAL_COMMITMENT_SCHEMA,PERSONAL_RESULT_SCHEMA]){
+  assertEquals(schema.inputSchema.properties.conversation_key.maxLength,200);
+  assertEquals('format' in schema.inputSchema.properties.conversation_key,false);
+ }
+ for(const conversation_key of ['provider:'+'x'.repeat(65),'chat:'+'x'.repeat(39),'EXACT/quote"back\\unicode🌍']){
+  const received:string[]=[];const f=await fixture();
+  const reader:typeof fetch=async(input,init)=>{const b=JSON.parse(String(init?.body));received.push(b.conversation_key);const response=await f.fetcher(input,init);return Response.json({...await response.json(),conversation_key});};
+  const result=await callPersonalResult(bindToolArguments('personal_result',{conversation_key,request_key:'session:1'},principal),reader);
+  assertEquals(result.isError,undefined);
+  const controls:typeof fetch=async(_input,init)=>{const b=JSON.parse(String(init?.body));received.push(b.conversation_key);
+   if(b.operation==='session')return Response.json({session:{stateVersion:1}});
+   if(b.operation==='commitment'){assertEquals(b.payload,{action:'list'});return Response.json({tasks:[]});}
+   assertEquals(b.operation,'concept');assertEquals(b.payload.action,'get');
+   return Response.json({workspace:{project:{id:concept},version:{version:1},steps:[]}});
+  };
+  const workflow=await callPersonalWorkflow(bindToolArguments('personal_workflow',{conversation_key,concept_id:concept,version:1,action:'status'},principal),controls);
+  assertEquals(workflow.isError,undefined);
+  const commitment=await callPersonalCommitment(bindToolArguments('personal_commitment',{conversation_key,payload:{action:'list'}},principal),controls);
+  assertEquals(!!commitment.isError,false);
+  assertEquals(received.length>3,true);assertEquals(received.every(v=>v===conversation_key),true);
+ }
+ let dispatched=0;const deny:typeof fetch=async()=>{dispatched++;throw Error('must not dispatch');};
+ const bad=await callPersonalWorkflow(bindToolArguments('personal_workflow',{conversation_key:'valid-PM1',concept_id:'not-a-UUID',version:1,action:'status'},principal),deny);
+ assertEquals(bad.isError,true);assertEquals(dispatched,0);
+});

@@ -1,4 +1,4 @@
-import { callPersonalCapability } from "./personal-tools.ts";
+import { callPersonalCapability, personalConversationReference } from "./personal-tools.ts";
 import { TASK_SECRETARY_CONTRACT } from "./task-secretary-contract.ts";
 import type { MCPToolResult } from "./memory-tools.ts";
 export const PERSONAL_COMMITMENT_SCHEMA = {
@@ -11,7 +11,7 @@ export const PERSONAL_COMMITMENT_SCHEMA = {
     type: "object",
     additionalProperties: false,
     properties: {
-      conversation_key: { type: "string", format: "uuid" },
+      conversation_key: { type: "string", minLength: 1, maxLength: 200 },
       payload: {
         type: "object",
         description:
@@ -56,6 +56,7 @@ export async function callPersonalCommitment(
   fetcher: typeof fetch = fetch,
 ): Promise<MCPToolResult> {
   if (
+    !personalConversationReference(args.conversation_key) ||
     Object.keys(args).some((k) => !["conversation_key", "payload"].includes(k))
   ) throw Error("Client context rejected");
   const payload = args.payload as Record<string, unknown>;
