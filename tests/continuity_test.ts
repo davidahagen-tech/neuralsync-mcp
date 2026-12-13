@@ -134,7 +134,7 @@ Deno.test("bounded continuity is additive; read and write annotations stay disti
     [["continuity_resume", true], ["continuity_projects", true], [
       "continuity_update",
       false,
-    ], ["continuity_checkpoint", false]],
+    ], ["continuity_verify", true], ["continuity_read", true], ["continuity_items", true], ["continuity_checkpoint", false]],
   );
 });
 Deno.test("checkpoint MCP hook acknowledges structured state without returning an invalid hook object or a model retry", async () => {
@@ -327,7 +327,10 @@ Deno.test("same request identifiers reach update transport unchanged", async () 
     bound("continuity_update", payload),
     (async (_u, init) => {
       body = JSON.parse(init!.body as string);
-      return Response.json({ provider_calls: 0 });
+      return Response.json({schema:"neuralsynch.continuity-checkpoint.v1",project_key:"alpha",version:3,
+        bank_admission:false,provider_calls:0,writeback_id:"33333333-3333-4333-8333-333333333333",
+        retention_receipt:{writeback_id:"33333333-3333-4333-8333-333333333333",request_id:payload.request_id,
+          changes_sha256:"a".repeat(64),events:1,complete:true}});
     }) as typeof fetch,
   );
   assertEquals(body.p_request_id, payload.request_id);

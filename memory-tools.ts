@@ -1,3 +1,4 @@
+import { checkpointBank } from "./bank-continuity.ts";
 import { callContinuity, CONTINUITY_TOOLS_SCHEMA } from "./continuity-tools.ts";
 import { callCommitment, COMMITMENT_SCHEMA } from "./commitment-tools.ts";
 import { callWorkEpisode, WORK_EPISODE_SCHEMA } from "./work-episode-tools.ts";
@@ -149,6 +150,9 @@ export class MemoryToolHandler {
         case "continuity_projects":
         case "continuity_update":
         case "continuity_checkpoint":
+        case "continuity_read":
+        case "continuity_verify":
+        case "continuity_items":
           return await callContinuity(tool.name, tool.arguments);
         case "memory_read":
           return await this.handleMemoryRead(tool.arguments);
@@ -316,13 +320,20 @@ export class MemoryToolHandler {
       args.__access_token,
     );
 
+    const continuity = result.success
+      ? await checkpointBank(args, result.details)
+      : {status: "unconfirmed"};
+    const verified = continuity.status === "storage_verified";
     return {
       content: [{
         type: "text",
         text: JSON.stringify(
           {
-            success: result.success,
-            message: result.message,
+            success: verified,
+            message: verified ? "Bank and project storage verified." :
+              result.success ? "Bank write returned. Project preservation pending. Hold dependent work." : result.message,
+            continuity,
+            material_preservation_verified: verified,
             session_captured: result.success,
             writeback_data: {
               session_number: writeback.session_number,
@@ -339,7 +350,7 @@ export class MemoryToolHandler {
           2,
         ),
       }],
-      isError: !result.success,
+      isError: !verified,
     };
   }
 
@@ -892,6 +903,18 @@ export const MEMORY_TOOLS_SCHEMA = [
           type: "number",
           description:
             "Canonical number returned by memory_session. memory_current_session is a tenant high-water mark, not this conversation identity.",
+        },
+        continuity: {
+          type: "object",
+          description: "For material writes supply the exact bound project and host, state version and structured changes including supersession or pauses. Summary is linked automatically. Missing binding leaves preservation pending.",
+          additionalProperties: false,
+          required: ["project_key", "conversation_key", "expected_version", "changes"],
+          properties: {
+            project_key: { type: "string" },
+            conversation_key: { type: "string" },
+            expected_version: { type: "integer", minimum: 0 },
+            changes: CONTINUITY_TOOLS_SCHEMA.find(t => t.name === "continuity_update")!.inputSchema.properties.changes,
+          },
         },
         working_session_id: {
           type: "string",
