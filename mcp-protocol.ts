@@ -67,6 +67,20 @@ export interface MCPResponse {
   };
 }
 
+// The transport keeps no per-client state. An isolate UUID is not stable
+// across workers. Only negotiate stateless POST for the enrolled host.
+// Called after authentication. The hint never confers access or identity.
+function statelessAntigravity(principal: MCPPrincipal): boolean {
+  try {
+    const part = principal.accessToken.split(".")[1];
+    const payload = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")));
+    return payload.sub === principal.userId &&
+      payload.client_id === "88bfe68c-2f42-4558-8700-b31d823a5002";
+  } catch {
+    return false;
+  }
+}
+
 export class MCPServer {
   private toolHandler: MemoryToolHandler;
   private sessionId: string;
@@ -495,6 +509,9 @@ export class MCPServer {
     if (request.method === "POST" && isMcpPath) {
       try {
         const principal = await authenticateMCPRequest(request);
+        const transportHeaders: Record<string, string> = statelessAntigravity(principal)
+          ? {}
+          : { "Mcp-Session-Id": this.sessionId };
         const body = await request.json();
 
         const acceptHeader = request.headers.get("Accept") || "";
@@ -529,7 +546,7 @@ export class MCPServer {
               "Content-Type": "text/event-stream",
               "Cache-Control": "no-cache, no-transform",
               "Connection": "keep-alive",
-              "Mcp-Session-Id": this.sessionId,
+              ...transportHeaders,
             },
           });
         }
@@ -542,7 +559,7 @@ export class MCPServer {
             headers: {
               ...corsHeaders,
               "Content-Type": "application/json",
-              "Mcp-Session-Id": this.sessionId,
+              ...transportHeaders,
             },
           },
         );
