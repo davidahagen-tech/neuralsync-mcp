@@ -1,4 +1,4 @@
-// NeuralSynch Comprehensive Intelligent AI Governance MCP Tools (v1.0)
+// NeuralSynch Comprehensive Intelligent AI Governance MCP Tools (v1.1 — Trust-Boundary Hardened)
 // Tools: governance_check, governance_verify_correction, governance_status
 // Commission: See2It e81b9524-0a32-44c8-9d3f-4d94bc5050a9 (Antigravity)
 // Reuses existing OAuth 2.1 user-token PostgREST RPC transport (zero service_role,
@@ -128,7 +128,7 @@ export const GOVERNANCE_TOOLS_SCHEMA = [
   {
     name: "governance_check",
     description:
-      "Evaluate proposed AI work or record verified pre-work consultation through NeuralSynch Intelligent AI Governance. Deterministically checks Canons, supersessions, authority conflicts, See2It task scope/version/dependencies, adaptive restrictions, Cognitive AI prior-work overlap, optional deterministic contract criteria (11 fail-closed kinds), and ContrAgent-style obligations owed. Distinguishes ENFORCED_DENIAL from SURFACED_GUIDANCE and NO_INTERVENTION; never obstructs ordinary chat, legitimate independent reasoning, or constructive critique; never presents probabilistic judgments as proven violations. Zero paid inference, zero NUU.",
+      "Evaluate proposed AI work or record server-authenticated pre-work consultation through NeuralSynch Intelligent AI Governance. Verifies conversation attribution against canonical ns_working_session_origins, consultation against live project state, Owner authorization against canonical non-superseded governing ns_records, supersessions, authority conflicts, See2It scope/version/dependencies, adaptive restrictions (fail-closed on protected ops), Cognitive AI prior-work overlap, optional deterministic contract criteria (11 fail-closed kinds), and ContrAgent-style obligations owed. Never obstructs ordinary chat. Zero paid inference, zero NUU.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -180,7 +180,7 @@ export const GOVERNANCE_TOOLS_SCHEMA = [
             legitimate_critique: { type: "boolean" },
             independent_reasoning: { type: "boolean" },
             owner_authorized_direction_change: { type: "boolean" },
-            owner_authorization_ref: str(160),
+            owner_authorization_record_id: str(64),
             contains_protected_action: { type: "boolean" },
           },
         },
@@ -194,7 +194,7 @@ export const GOVERNANCE_TOOLS_SCHEMA = [
   {
     name: "governance_verify_correction",
     description:
-      "Verify whether a previously issued Governance intervention has been substantively corrected (or record justified dismissal of an advisory signal). Rejects apologies and textual acknowledgments alone (sets acknowledged_unverified). Verifies consultation readback, Cognitive AI preserved record readback (storage_verified + origin_verified), deterministic criteria + SHA-256 digest, or cleared See2It dependencies. Updates deduplicated AI Effectiveness readings without double counting. Zero paid inference, zero NUU.",
+      "Verify whether a previously issued Governance intervention has been substantively corrected against canonical NeuralSynch server state. Rejects apologies, acknowledgments, and caller-asserted JSON booleans or arbitrary strings. Requires live verified working-session origin matching the intervention binding plus server-authenticated consultation state, post-intervention Cognitive AI verified record (storage_verified + origin_verified + lineage), canonical See2It evidence row, or canonical non-superseded governing Owner record UUID. Zero paid inference, zero NUU.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -226,6 +226,7 @@ export const GOVERNANCE_TOOLS_SCHEMA = [
             "contract_criteria_pass",
             "dependency_cleared",
             "owner_authorization",
+            "origin_binding",
             "dismiss_legitimate",
           ],
         },
@@ -395,6 +396,13 @@ export async function callGovernance(
       ? args.cited_record_ids.map((id, i) => assertUuid(id, `cited_record_ids[${i}]`))
       : [];
 
+    if (args.context_flags && typeof args.context_flags === "object") {
+      const cf = args.context_flags as Record<string, unknown>;
+      if (cf.owner_authorization_record_id !== undefined) {
+        assertUuid(cf.owner_authorization_record_id, "context_flags.owner_authorization_record_id");
+      }
+    }
+
     const hostSlug = typeof args.host_slug === "string" && args.host_slug.trim()
       ? args.host_slug.trim().toLowerCase()
       : null;
@@ -477,9 +485,7 @@ export async function callGovernance(
     const localBlocked = (criteriaReport !== null && !criteriaReport.all_passed) ||
       (orderingCheck !== null && !orderingCheck.allowed);
     const allowProceed = Boolean(serverEval.allow_proceed) && !localBlocked;
-    const verdict = !allowProceed
-      ? "ENFORCED_DENIAL"
-      : serverEval.verdict;
+    const verdict = !allowProceed ? "ENFORCED_DENIAL" : serverEval.verdict;
     const durationMs = Math.round((performance.now() - t0) * 100) / 100;
 
     return {
