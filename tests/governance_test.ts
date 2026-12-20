@@ -2,7 +2,7 @@
 // Covers: R2 11 deterministic criteria (incl. film-incident source_revision_equals),
 //         R3 ContrAgent DFA ordering + cycle rejection + obligations-owed closeout,
 //         Anti-sycophancy acknowledgment rejection, R5 OTel redaction/off-by-default,
-//         MCP dispatch & secret filtering, and 4-AI Companion / Effectiveness / CIE adapter.
+//         MCP dispatch & secret filtering.
 
 import assertStrict from "node:assert/strict";
 import {
@@ -10,22 +10,22 @@ import {
   type GovernanceContract,
   isSafeBoundedRegex,
   resolveJsonPointer,
-} from "../governance-criteria.ts";
+} from "../mcp/governance-criteria.ts";
 import {
   DEFAULT_GOVERNANCE_ORDERING,
   GovernanceObligationMonitor,
   validateOrderingSpec,
-} from "../governance-obligations.ts";
+} from "../mcp/governance-obligations.ts";
 import {
   buildSafeDiagnosticAttributes,
   callGovernance,
   GOVERNANCE_TOOLS_SCHEMA,
   isDiagnosticTelemetryEnabled,
-} from "../governance-tools.ts";
+} from "../mcp/governance-tools.ts";
 import {
   type GovernanceStatusPayload,
   projectGovernanceStatusToCompanion,
-} from "../governance-companion-adapter.ts";
+} from "../mcp/governance-companion-adapter.ts";
 
 function assert(cond: unknown, msg?: string): asserts cond {
   assertStrict.ok(cond, msg);
@@ -251,9 +251,15 @@ Deno.test("MCP governance_check / verify_correction / status dispatch, ordinary 
       );
     }
     return Promise.resolve(
-      new Response(JSON.stringify({ schema: "neuralsynch.governance-status.v1", bindings: [] }), {
-        status: 200,
-      }),
+      new Response(
+        JSON.stringify({
+          schema: "neuralsynch.governance-status.v1",
+          client_id: body.p_client_id ?? "viralbrain",
+          project_key: body.p_project_key ?? "persistent-memory",
+          bindings: [],
+        }),
+        { status: 200 },
+      ),
     );
   }) as typeof fetch;
 
@@ -333,6 +339,26 @@ Deno.test("MCP governance_check / verify_correction / status dispatch, ordinary 
     nonUuidAuthRejected = String(e).includes("owner_authorization_record_id must be a valid UUID");
   }
   assert(nonUuidAuthRejected, "Arbitrary string owner_authorization_record_id must be rejected");
+
+  // governance_status automatically attaches Companion / AI Effectiveness / CIE projection
+  const statusRes = await callGovernance(
+    "governance_status",
+    {
+      __access_token: "test-token",
+      client_id: "viralbrain",
+      project_key: "persistent-memory",
+    },
+    mockFetch,
+  );
+  const statusParsed = JSON.parse(statusRes.content[0].text);
+  assertStrict.equal(
+    statusParsed.companion_projection.schema,
+    "neuralsynch.companion-governance-projection.v1",
+  );
+  assertStrict.equal(
+    statusParsed.companion_projection.realtime_subscription.tables.length,
+    3,
+  );
 });
 
 Deno.test("4-AI Companion, AI Effectiveness & CIE Adapter: honest platform labels, deduplicated evidence, verified-only CIE signals", () => {
