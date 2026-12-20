@@ -1,4 +1,4 @@
-// NeuralSynch Persistent AI Memory & Conversation Continuity — Companion & Effectiveness Adapter (v1.0)
+// NeuralSynch Persistent AI Memory & Conversation Continuity — Companion & Effectiveness Adapter (v1.1)
 // Commission: See2It 767952d2-97a7-4a73-8cf8-39a5f026abe5 (Antigravity)
 // Bridges server-held durable ns_continuity_transitions & ns_continuity_compaction_events into:
 //   1. Companion Start Fresh Readiness & RecoveryPanel state (nativeTransition.ts compatible)
@@ -46,6 +46,12 @@ export interface ContinuityReadinessPayload {
   };
   governance_gate?: {
     open_high_severity_obligations?: number;
+    resolved_or_withdrawn_summary?: {
+      verified_corrections?: number;
+      proposals_withdrawn?: number;
+      qualification_tests_prevented?: number;
+      legitimate_reasoning_dismissed?: number;
+    };
   };
   missing_delta?: Array<{ kind: string; count?: number; action?: string }>;
   cross_host_origins?: Array<{
@@ -92,7 +98,14 @@ export interface CompanionContinuityProjection {
   automatic_mode_enabled: false;
   label: string;
   detail: string;
+  subscriber_guidance: string;
   missing_delta_count: number;
+  governance_dispositions: {
+    verified_corrections: number;
+    proposals_withdrawn: number;
+    qualification_tests_prevented: number;
+    legitimate_reasoning_dismissed: number;
+  };
   active_hosts: Array<{
     provider_name: string;
     conversation_key: string;
@@ -145,25 +158,30 @@ export function projectContinuityReadinessToCompanion(
   let startFreshState: CompanionContinuityProjection["start_fresh_state"];
   let label: string;
   let detail: string;
+  let subscriberGuidance: string;
   let buttonEnabled = false;
 
   if (status === "origin_unverified") {
     startFreshState = "unbound_origin";
     label = "Origin Unbound";
     detail = "Establish canonical conversation binding via continuity_checkpoint before Start Fresh.";
+    subscriberGuidance = "Connect this conversation to your project before starting fresh so NeuralSynch can verify your saved context.";
   } else if (status === "blocked_by_governance") {
     startFreshState = "blocked_governance";
     label = "Governance Hold";
-    detail = `${openGov} high-severity Governance obligation(s) must be substantively verified before Start Fresh.`;
+    detail = `${openGov} active high-severity Governance obligation(s) must be substantively verified or legitimately withdrawn before Start Fresh.`;
+    subscriberGuidance = "Resolve the open Governance item—or confirm the prevented proposal is withdrawn without execution—before starting fresh.";
   } else if (status === "preservation_required") {
     startFreshState = "preserve_missing_first";
     label = "Preserve Missing Delta";
     detail = `${deltaCount} missing consequential item(s) detected; Start Fresh will preserve only missing state and verify before transition.`;
+    subscriberGuidance = "Click Start Fresh to save only the missing items, verify storage, and open your renewed conversation with your drafts and history preserved.";
     buttonEnabled = true;
   } else {
     startFreshState = "ready";
     label = "Start Fresh Ready";
     detail = `Working state v${readiness.working_state?.version ?? 0} verified sufficient; zero redundant preservation required.`;
+    subscriberGuidance = "Your working context is up to date. Click Start Fresh to continue in a clean conversation without re-explaining your work.";
     buttonEnabled = true;
   }
 
@@ -194,7 +212,14 @@ export function projectContinuityReadinessToCompanion(
     automatic_mode_enabled: false,
     label,
     detail,
+    subscriber_guidance: subscriberGuidance,
     missing_delta_count: deltaCount,
+    governance_dispositions: {
+      verified_corrections: readiness.governance_gate?.resolved_or_withdrawn_summary?.verified_corrections ?? 0,
+      proposals_withdrawn: readiness.governance_gate?.resolved_or_withdrawn_summary?.proposals_withdrawn ?? 0,
+      qualification_tests_prevented: readiness.governance_gate?.resolved_or_withdrawn_summary?.qualification_tests_prevented ?? 0,
+      legitimate_reasoning_dismissed: readiness.governance_gate?.resolved_or_withdrawn_summary?.legitimate_reasoning_dismissed ?? 0,
+    },
     active_hosts: (readiness.cross_host_origins ?? []).map((h) => ({
       provider_name: h.provider_name,
       conversation_key: h.conversation_key,
