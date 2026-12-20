@@ -1,8 +1,8 @@
-// NeuralSynch Persistent AI Memory & Conversation Continuity — Companion & Effectiveness Adapter (v1.1)
+// NeuralSynch Persistent AI Memory & Conversation Continuity — Companion & Effectiveness Adapter (v1.2)
 // Commission: See2It 767952d2-97a7-4a73-8cf8-39a5f026abe5 (Antigravity)
 // Bridges server-held durable ns_continuity_transitions & ns_continuity_compaction_events into:
-//   1. Companion Start Fresh Readiness & RecoveryPanel state (nativeTransition.ts compatible)
-//   2. Cross-host & cross-device active origin visibility (ChatGPT, Codex, Claude, Antigravity)
+//   1. Companion Start Fresh Readiness & RecoveryPanel state (nativeTransition.ts & continuityVerification.ts compatible)
+//   2. Cross-host & cross-device capability visibility (ChatGPT, Codex, Claude, Antigravity; honest cloud vs desktop distinction)
 //   3. Deduplicated AI Effectiveness recovery / stale-decision evidence (zero fabricated scores)
 //   4. Tenant-scoped supabase_realtime subscription plan
 // Preserves approved Companion artwork/UI unchanged; never conflates storage, recovery, or use.
@@ -42,6 +42,13 @@ export interface ContinuityReadinessPayload {
   assignments_audit?: {
     active_count?: number;
     blocked_count?: number;
+    reported_complete_count?: number;
+    included_count?: number;
+    truncated?: boolean;
+    all_checked?: boolean;
+    complete?: boolean;
+    sha256?: string;
+    scope_predicate?: string;
     updated_after_checkpoint_count?: number;
   };
   governance_gate?: {
@@ -53,7 +60,12 @@ export interface ContinuityReadinessPayload {
       legitimate_reasoning_dismissed?: number;
     };
   };
-  missing_delta?: Array<{ kind: string; count?: number; action?: string }>;
+  missing_delta?: Array<{
+    kind: string;
+    severity?: "required" | "advisory";
+    count?: number;
+    action?: string;
+  }>;
   cross_host_origins?: Array<{
     provider_name: string;
     oauth_client_id: string;
@@ -61,6 +73,16 @@ export interface ContinuityReadinessPayload {
     attached_at: string;
     is_current_origin?: boolean;
   }>;
+  cross_device_capability?: {
+    single_tenant_bank?: boolean;
+    cloud_direct_connector_supported?: boolean;
+    native_companion_required_for_cloud?: boolean;
+    desktop_native_companion_hooks_distinct?: boolean;
+    supported_transport_modes?: string[];
+    mobile_hardware_verified?: boolean;
+    current_origin_provider?: string;
+    attached_cross_host_count?: number;
+  };
   recent_transitions?: Array<{
     transition_id: string;
     status: string;
@@ -100,11 +122,31 @@ export interface CompanionContinuityProjection {
   detail: string;
   subscriber_guidance: string;
   missing_delta_count: number;
+  required_missing_delta_count: number;
+  advisory_delta_count: number;
+  assignments_summary: {
+    active_count: number;
+    blocked_count: number;
+    reported_complete_count: number;
+    included_count: number;
+    truncated: boolean;
+    all_checked: boolean;
+    sha256: string | null;
+    scope_predicate: string;
+  };
   governance_dispositions: {
     verified_corrections: number;
     proposals_withdrawn: number;
     qualification_tests_prevented: number;
     legitimate_reasoning_dismissed: number;
+  };
+  cross_device_capability: {
+    single_tenant_bank: boolean;
+    cloud_direct_connector_supported: boolean;
+    native_companion_required_for_cloud: boolean;
+    desktop_native_companion_hooks_distinct: boolean;
+    mobile_hardware_verified: boolean;
+    attached_cross_host_count: number;
   };
   active_hosts: Array<{
     provider_name: string;
@@ -152,7 +194,10 @@ export function projectContinuityReadinessToCompanion(
   readiness: ContinuityReadinessPayload,
 ): CompanionContinuityProjection {
   const status = readiness.readiness_status;
-  const deltaCount = (readiness.missing_delta ?? []).length;
+  const allDeltas = readiness.missing_delta ?? [];
+  const requiredDeltaCount = allDeltas.filter((d) => d.severity !== "advisory").length;
+  const advisoryDeltaCount = allDeltas.filter((d) => d.severity === "advisory").length;
+  const deltaCount = allDeltas.length;
   const openGov = readiness.governance_gate?.open_high_severity_obligations ?? 0;
 
   let startFreshState: CompanionContinuityProjection["start_fresh_state"];
@@ -174,7 +219,7 @@ export function projectContinuityReadinessToCompanion(
   } else if (status === "preservation_required") {
     startFreshState = "preserve_missing_first";
     label = "Preserve Missing Delta";
-    detail = `${deltaCount} missing consequential item(s) detected; Start Fresh will preserve only missing state and verify before transition.`;
+    detail = `${requiredDeltaCount} required missing item(s) detected; Start Fresh will preserve only missing state and verify before transition.`;
     subscriberGuidance = "Click Start Fresh to save only the missing items, verify storage, and open your renewed conversation with your drafts and history preserved.";
     buttonEnabled = true;
   } else {
@@ -204,6 +249,11 @@ export function projectContinuityReadinessToCompanion(
       receiptId: t.transition_id,
     }));
 
+  const audit = readiness.assignments_audit;
+  const activeCount = audit?.active_count ?? 0;
+  const includedCount = audit?.included_count ?? activeCount;
+  const cdc = readiness.cross_device_capability;
+
   return {
     schema: "neuralsynch.companion-continuity-projection.v1",
     durable_source: "server_realtime_tables",
@@ -214,11 +264,31 @@ export function projectContinuityReadinessToCompanion(
     detail,
     subscriber_guidance: subscriberGuidance,
     missing_delta_count: deltaCount,
+    required_missing_delta_count: requiredDeltaCount,
+    advisory_delta_count: advisoryDeltaCount,
+    assignments_summary: {
+      active_count: activeCount,
+      blocked_count: audit?.blocked_count ?? 0,
+      reported_complete_count: audit?.reported_complete_count ?? 0,
+      included_count: includedCount,
+      truncated: Boolean(audit?.truncated ?? (activeCount > includedCount)),
+      all_checked: Boolean(audit?.all_checked ?? true),
+      sha256: audit?.sha256 ?? null,
+      scope_predicate: audit?.scope_predicate ?? "status IN ('assigned', 'in_progress', 'blocked')",
+    },
     governance_dispositions: {
       verified_corrections: readiness.governance_gate?.resolved_or_withdrawn_summary?.verified_corrections ?? 0,
       proposals_withdrawn: readiness.governance_gate?.resolved_or_withdrawn_summary?.proposals_withdrawn ?? 0,
       qualification_tests_prevented: readiness.governance_gate?.resolved_or_withdrawn_summary?.qualification_tests_prevented ?? 0,
       legitimate_reasoning_dismissed: readiness.governance_gate?.resolved_or_withdrawn_summary?.legitimate_reasoning_dismissed ?? 0,
+    },
+    cross_device_capability: {
+      single_tenant_bank: Boolean(cdc?.single_tenant_bank ?? true),
+      cloud_direct_connector_supported: Boolean(cdc?.cloud_direct_connector_supported ?? true),
+      native_companion_required_for_cloud: Boolean(cdc?.native_companion_required_for_cloud ?? false),
+      desktop_native_companion_hooks_distinct: Boolean(cdc?.desktop_native_companion_hooks_distinct ?? true),
+      mobile_hardware_verified: Boolean(cdc?.mobile_hardware_verified ?? false),
+      attached_cross_host_count: cdc?.attached_cross_host_count ?? (readiness.cross_host_origins ?? []).length,
     },
     active_hosts: (readiness.cross_host_origins ?? []).map((h) => ({
       provider_name: h.provider_name,
