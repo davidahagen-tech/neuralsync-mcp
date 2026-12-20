@@ -1,0 +1,28 @@
+--- a/memory-tools.ts
++++ b/memory-tools.ts
+@@ -1,6 +1,7 @@
+ import { checkpointBank } from "./bank-continuity.ts";
+ import { callContinuity, CONTINUITY_TOOLS_SCHEMA } from "./continuity-tools.ts";
+ import { callCognitive, COGNITIVE_TOOLS_SCHEMA } from "./cognitive-tools.ts";
++import { callGovernance, GOVERNANCE_TOOLS_SCHEMA } from "./governance-tools.ts";
+ import { callCommitment, COMMITMENT_SCHEMA } from "./commitment-tools.ts";
+ import { callWorkEpisode, WORK_EPISODE_SCHEMA } from "./work-episode-tools.ts";
+@@ -158,6 +159,10 @@
+         case "cognitive_context":
+         case "cognitive_preserve":
+         case "cognitive_verify":
+           return await callCognitive(tool.name, tool.arguments);
++        case "governance_check":
++        case "governance_verify_correction":
++        case "governance_status":
++          return await callGovernance(tool.name, tool.arguments);
+         case "memory_read":
+           return await this.handleMemoryRead(tool.arguments);
+@@ -1474,6 +1479,7 @@
+ export const MEMORY_TOOLS_SCHEMA = [
+   ...CONTINUITY_TOOLS_SCHEMA,
+   ...COGNITIVE_TOOLS_SCHEMA,
++  ...GOVERNANCE_TOOLS_SCHEMA,
+   COMMITMENT_SCHEMA,
+   WORK_EPISODE_SCHEMA,
+   PERSONAL_COMMITMENT_SCHEMA,
