@@ -1,9 +1,19 @@
--- Guarded Cognitive AI Bidirectional Integration Migration (v1)
+-- Guarded Cognitive AI Bidirectional Integration Migration (v1.1)
 -- Assignment: See2It 2972b3e9-b185-4351-bc62-80a27f6c68bf (P0, Antigravity)
--- Scope: Additive, read/write tenant-isolated RPCs over existing canonical tables
+-- Scope: Four strictly additive SECURITY DEFINER RPCs over existing canonical tables
 --        (ns_records, ns_record_relations, ns_subjects, ns_record_subjects,
---         ns_authority_lineage, ns_learning, ns_platform_canons_v1).
--- Zero new tables, zero duplicate engines, zero paid inference, zero authority promotion.
+--         ns_authority_lineage, ns_working_sessions, ns_working_session_origins,
+--         ns_learning, ns_platform_canons_v1, auth.oauth_clients).
+-- v1.1 Upgrades:
+--   1. Full authenticated conversation, AI provider (auth.oauth_clients.client_name),
+--      canonical working session (ns_working_session_v1 / ns_working_session_origins),
+--      and registered project (ns_continuity_resolve_v1) attribution.
+--   2. Exact CIE subject/scope alignment (subject_key = project_key, scope_key =
+--      principal-<actor_id>) matching ns_learning.contexts & signal_cognitive_event().
+--   3. Single-round-trip automatic task-aware brief RPC (ns_cognitive_brief_v1) for
+--      SessionStart / UserPromptSubmit hooks and automatic host delivery.
+-- Zero new tables, zero duplicate engines, zero paid inference, zero authority promotion,
+-- zero mutation to any hash-pinned ns_farsight_daily function.
 
 CREATE OR REPLACE FUNCTION public.ns_cognitive_retrieve_v1(
   p_client_id text,
@@ -132,7 +142,6 @@ BEGIN
   END IF;
 
   -- 4. Multi-Modal Reciprocal Rank Fusion (RRF, k=60) Retrieval over ns_records.
-  --    Combines FTS + optional pgvector cosine + exact subject/alias match + mild recency tiebreak.
   WITH fts_hits AS (
     SELECT
       r.id,
@@ -213,6 +222,8 @@ BEGIN
       r.domain,
       r.status,
       r.session_number,
+      r.source_session,
+      r.created_by,
       r.tags,
       r.created_at,
       r.content_hash,
@@ -220,6 +231,7 @@ BEGIN
       r.attributes->>'subject_key' AS subject_key,
       r.attributes->>'scope_key' AS scope_key,
       r.attributes->'cognitive_provenance' AS cognitive_provenance,
+      r.attributes->'cognitive_provenance'->'attribution' AS attribution,
       round((
         coalesce(1.0 / (60.0 + f.rnk), 0.0)
         + coalesce(1.25 / (60.0 + v.rnk), 0.0)
@@ -256,12 +268,15 @@ BEGIN
         'subject_key', s.subject_key,
         'scope_key', s.scope_key,
         'session_number', s.session_number,
+        'source_session', s.source_session,
+        'created_by', s.created_by,
         'tags', to_jsonb(coalesce(s.tags, '{}'::text[])),
         'created_at', s.created_at,
         'content_hash', s.content_hash,
         'rrf_score', s.rrf_score,
         'match_sources', to_jsonb(s.match_sources),
-        'cognitive_provenance', s.cognitive_provenance
+        'cognitive_provenance', s.cognitive_provenance,
+        'attribution', s.attribution
       ) ORDER BY s.rrf_score DESC, s.created_at DESC
     ), '[]'::jsonb),
     coalesce(array_agg(s.id ORDER BY s.rrf_score DESC, s.created_at DESC), '{}'::uuid[]),
@@ -270,12 +285,9 @@ BEGIN
   FROM scored s;
 
   -- 5. Unified 1-2 Hop Spreading-Activation Cognitive Association
-  --    Traverses record-level ns_record_relations + subject-level ns_record_relations
-  --    + ns_authority_lineage + ns_records.supersedes_id strictly within v_populations.
   IF v_max_hops > 0 AND cardinality(v_anchor_ids) > 0 THEN
     WITH RECURSIVE
     edges AS (
-      -- Record-level edges (outbound + inbound)
       SELECT
         rel.id::text AS edge_id,
         rel.source_id AS from_id,
@@ -302,7 +314,6 @@ BEGIN
       WHERE coalesce(rel.lifecycle_state, 'active') = 'active'
         AND (rel.expires_at IS NULL OR rel.expires_at > now())
       UNION ALL
-      -- Authority lineage edges (supersedes, amends, resolves, contradicts)
       SELECT
         al.id::text AS edge_id,
         al.successor_record_id AS from_id,
@@ -327,7 +338,6 @@ BEGIN
       FROM public.ns_authority_lineage al
       WHERE al.client_id = ANY(v_populations)
       UNION ALL
-      -- Direct supersedes_id links on ns_records
       SELECT
         ('supersedes:' || r.id::text) AS edge_id,
         r.id AS from_id,
@@ -353,7 +363,6 @@ BEGIN
       WHERE r.client_id = ANY(v_populations) AND r.supersedes_id IS NOT NULL
     ),
     walk AS (
-      -- Hop 1 from retrieved anchors
       SELECT
         e.from_id AS anchor_id,
         e.from_id AS via_id,
@@ -374,7 +383,6 @@ BEGIN
         AND target_r.client_id = ANY(v_populations)
         AND coalesce(target_r.attributes->>'authority_state', '') NOT IN ('withdrawn', 'rejected')
       UNION ALL
-      -- Hop 2 (decay factor 0.65, cycle-free)
       SELECT
         w.anchor_id,
         e.from_id AS via_id,
@@ -418,6 +426,7 @@ BEGIN
         coalesce(r.attributes->>'authority_state', 'unclassified') AS authority_state,
         r.attributes->>'subject_key' AS subject_key,
         r.attributes->>'scope_key' AS scope_key,
+        r.attributes->'cognitive_provenance'->'attribution' AS attribution,
         r.created_at
       FROM walk w
       JOIN public.ns_records r ON r.id = w.node_id
@@ -450,6 +459,7 @@ BEGIN
         'authority_state', a.authority_state,
         'subject_key', a.subject_key,
         'scope_key', a.scope_key,
+        'attribution', a.attribution,
         'created_at', a.created_at,
         'authority_effect', 'none'
       ) ORDER BY a.activation_score DESC, a.hop ASC
@@ -473,7 +483,6 @@ BEGIN
       AND rel.source_id = ANY(v_anchor_ids)
       AND rel.target_id = ANY(v_anchor_ids);
 
-    -- Surface explicit contradiction alerts touching retrieved anchors.
     SELECT coalesce(jsonb_agg(jsonb_build_object(
       'record_id', c.record_id,
       'conflicting_record_id', c.conflicting_record_id,
@@ -502,7 +511,6 @@ BEGIN
     ) c
     JOIN public.ns_records r ON r.id = c.conflicting_record_id AND r.client_id = ANY(v_populations);
 
-    -- Surface explicit supersession warnings for any retrieved anchor that was superseded.
     SELECT coalesce(jsonb_agg(jsonb_build_object(
       'superseded_record_id', sup.predecessor_id,
       'superseded_by_record_id', sup.successor_id,
@@ -612,10 +620,23 @@ SET search_path TO ''
 SET "TimeZone" TO 'UTC'
 AS $function$
 DECLARE
+  v_is_authenticated boolean := false;
   v_identity jsonb;
   v_client text;
   v_actor text;
-  v_provider text;
+  v_provider_id text;
+  v_provider_uuid uuid := NULL;
+  v_provider_name text := 'direct-sql-qualification';
+  v_provider_slug text := 'direct-sql-qualification';
+  v_oauth_session_id text := NULL;
+  v_identity_scope text := NULL;
+  v_project_key text;
+  v_existing_sid uuid := NULL;
+  v_project_sid uuid := NULL;
+  v_binding jsonb := NULL;
+  v_working_session_id uuid := NULL;
+  v_session_number bigint := NULL;
+  v_origin_bound boolean := false;
   v_populations text[];
   v_request_sha256 text;
   v_existing public.ns_records%ROWTYPE;
@@ -636,14 +657,31 @@ DECLARE
   v_rel_id uuid;
   v_all_refs uuid[] := '{}'::uuid[];
   v_tags text[];
+  v_attribution jsonb;
   v_provenance jsonb;
 BEGIN
-  -- 1. Authenticate caller & resolve canonical tenant (fail-closed).
+  -- 1. Authenticate caller & resolve authoritative AI identity (fail-closed).
   IF auth.role() = 'authenticated' THEN
+    v_is_authenticated := true;
     v_identity := public.ns_continuity_identity_v1(p_client_id, true);
     v_client := v_identity->>'client_id';
     v_actor := v_identity->>'actor_id';
-    v_provider := v_identity->>'provider_id';
+    v_provider_id := v_identity->>'provider_id';
+    v_provider_uuid := v_provider_id::uuid;
+    v_identity_scope := v_identity->>'scope';
+    v_oauth_session_id := auth.jwt()->>'session_id';
+
+    SELECT coalesce(nullif(btrim(oc.client_name), ''), v_provider_id)
+    INTO v_provider_name
+    FROM auth.oauth_clients oc
+    WHERE oc.id = v_provider_uuid AND oc.deleted_at IS NULL;
+    IF v_provider_name IS NULL THEN
+      RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'cognitive_preserve_provider_not_found';
+    END IF;
+    v_provider_slug := coalesce(
+      nullif(trim(both '-' FROM regexp_replace(lower(v_provider_name), '[^a-z0-9]+', '-', 'g')), ''),
+      'authenticated-provider'
+    );
   ELSIF auth.role() = 'service_role' OR (
     coalesce(auth.role(), '') = ''
     AND session_user IN ('postgres', 'supabase_admin')
@@ -652,7 +690,10 @@ BEGIN
     PERFORM public.ns_forward_require_tenant(p_client_id, true);
     v_client := public.ns_substrate_storage_client_v1(p_client_id);
     v_actor := coalesce(auth.uid()::text, session_user);
-    v_provider := 'direct-sql-qualification';
+    v_provider_id := 'direct-sql-qualification';
+    v_provider_name := 'direct-sql-qualification';
+    v_provider_slug := 'direct-sql-qualification';
+    v_identity_scope := 'project-' || p_project_key;
   ELSE
     RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'cognitive_preserve_identity_denied';
   END IF;
@@ -736,11 +777,27 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'cross_tenant_or_missing_reference';
   END IF;
 
-  -- 3. Transactional idempotency guard on (v_client, p_request_id).
+  -- 3. Serialize in the canonical working-session namespace, verify project registration,
+  --    and check idempotency on (v_client, v_actor, p_request_id).
+  PERFORM pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended('ns-session:' || v_client, 0)
+  );
+
+  IF v_is_authenticated THEN
+    v_project_key := public.ns_continuity_resolve_v1(v_client, p_project_key, NULL);
+    IF v_project_key IS NULL THEN
+      RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'unregistered_project_key';
+    END IF;
+  ELSE
+    v_project_key := p_project_key;
+  END IF;
+
   v_request_sha256 := encode(extensions.digest(jsonb_build_object(
     'client_id', v_client,
+    'actor_id', v_actor,
+    'provider_id', v_provider_id,
     'conversation_key', p_conversation_key,
-    'project_key', p_project_key,
+    'project_key', v_project_key,
     'title', p_title,
     'body', p_body,
     'content_type', p_content_type,
@@ -756,19 +813,17 @@ BEGIN
     'tags', to_jsonb(coalesce(p_tags, '{}'::text[]))
   )::text, 'sha256'), 'hex');
 
-  PERFORM pg_advisory_xact_lock(
-    hashtextextended('ns-cognitive-preserve:' || v_client || ':' || p_request_id::text, 0)
-  );
-
   SELECT * INTO v_existing
   FROM public.ns_records r
   WHERE r.client_id = v_client
     AND r.attributes->'cognitive_provenance'->>'request_id' = p_request_id::text
+    AND r.attributes->'cognitive_provenance'->>'actor_id' = v_actor
   ORDER BY r.created_at DESC
   LIMIT 1;
 
   IF FOUND THEN
-    IF v_existing.attributes->'cognitive_provenance'->>'request_sha256' IS DISTINCT FROM v_request_sha256 THEN
+    IF v_existing.attributes->'cognitive_provenance'->>'request_sha256' IS DISTINCT FROM v_request_sha256
+       OR v_existing.attributes->'cognitive_provenance'->>'provider_id' IS DISTINCT FROM v_provider_id THEN
       RAISE EXCEPTION USING ERRCODE = 'PT409', MESSAGE = 'cognitive_request_conflict';
     END IF;
     SELECT coalesce(jsonb_agg(jsonb_build_object(
@@ -793,25 +848,91 @@ BEGIN
       'idempotent_replay', true,
       'request_id', p_request_id,
       'request_sha256', v_request_sha256,
+      'attribution', v_existing.attributes->'cognitive_provenance'->'attribution',
       'relations_created', v_existing_relations,
       'provider_calls', 0,
       'nuu', 0
     );
   END IF;
 
-  -- 4. Canonical supporting-record admission via ns_admit_organizational_record_base.
+  -- 4. Bind authenticated conversation to canonical working session & project origin
+  --    (mirrors ns_continuity_update_v1 exactly; prevents cross-project switching).
+  IF v_is_authenticated THEN
+    SELECT o.session_id INTO v_existing_sid
+    FROM public.ns_working_session_origins o
+    WHERE o.client_id = v_client
+      AND o.actor_user_id = auth.uid()
+      AND o.oauth_client_id = v_provider_uuid
+      AND o.conversation_key = p_conversation_key;
+
+    IF v_existing_sid IS NOT NULL AND EXISTS (
+      SELECT 1 FROM public.ns_session_writebacks w
+      WHERE w.client_id = v_client
+        AND coalesce(w.response_payload->'continuity_metadata', w.request_metadata)->>'session_id' = v_existing_sid::text
+        AND coalesce(w.response_payload->'continuity_metadata', w.request_metadata)->>'continuity_schema' = 'pm1-v1'
+        AND w.platform_state->>'project_key' <> v_project_key
+    ) THEN
+      RAISE EXCEPTION USING ERRCODE = 'PT409', MESSAGE = 'conversation_project_conflict';
+    END IF;
+
+    IF v_existing_sid IS NULL THEN
+      SELECT ws.id INTO v_project_sid
+      FROM public.ns_working_sessions ws
+      JOIN public.ns_session_writebacks w
+        ON w.client_id = ws.client_id AND w.session_number = ws.session_number
+      WHERE ws.client_id = v_client
+        AND ws.actor_user_id = auth.uid()
+        AND ws.closed_at IS NULL
+        AND coalesce(w.response_payload->'continuity_metadata', w.request_metadata)->>'continuity_schema' = 'pm1-v1'
+        AND coalesce(w.response_payload->'continuity_metadata', w.request_metadata)->>'actor_id' = v_actor
+        AND w.platform_state->>'project_key' = v_project_key
+      ORDER BY w.created_at DESC, w.id DESC
+      LIMIT 1;
+    END IF;
+
+    v_binding := public.ns_working_session_v1(
+      v_client,
+      'open',
+      p_conversation_key,
+      coalesce(v_existing_sid, v_project_sid)
+    );
+    IF v_binding->>'status' <> 'open' THEN
+      RAISE EXCEPTION USING ERRCODE = 'PT409', MESSAGE = 'continuity_session_closed';
+    END IF;
+    v_working_session_id := (v_binding->>'session_id')::uuid;
+    v_session_number := (v_binding->>'session_number')::bigint;
+    v_origin_bound := true;
+  END IF;
+
+  -- 5. Canonical supporting-record admission via ns_admit_organizational_record_base.
+  --    Defaults subject_key to canonical project_key and scope_key to principal-<actor_id>
+  --    so ns_record_subjects aligns with ns_learning.contexts & signal_cognitive_event().
   v_subject_key := coalesce(
     nullif(public.ns_normalize_subject_text(coalesce(p_subject_key, '')), ''),
-    public.ns_normalize_subject_text('cognitive-' || p_project_key || '-' || left(p_request_id::text, 8))
+    public.ns_normalize_subject_text(v_project_key)
   );
   v_scope_key := coalesce(
     nullif(public.ns_normalize_subject_text(coalesce(p_scope_key, '')), ''),
-    public.ns_normalize_subject_text('project-' || p_project_key)
+    coalesce(v_identity_scope, public.ns_normalize_subject_text('project-' || v_project_key))
   );
   v_tags := ARRAY(
     SELECT DISTINCT t FROM unnest(
-      coalesce(p_tags, '{}'::text[]) || ARRAY['cognitive-preserve', 'project:' || p_project_key]
+      coalesce(p_tags, '{}'::text[])
+      || ARRAY['cognitive-preserve', 'project:' || v_project_key, 'provider:' || v_provider_slug]
     ) t WHERE btrim(coalesce(t, '')) <> ''
+  );
+
+  v_attribution := jsonb_build_object(
+    'actor_id', v_actor,
+    'provider_id', v_provider_id,
+    'provider_name', v_provider_name,
+    'provider_slug', v_provider_slug,
+    'oauth_session_id', v_oauth_session_id,
+    'working_session_id', v_working_session_id,
+    'session_number', v_session_number,
+    'conversation_key', p_conversation_key,
+    'project_key', v_project_key,
+    'origin_bound', v_origin_bound
   );
 
   v_provenance := jsonb_build_object(
@@ -819,9 +940,13 @@ BEGIN
     'request_id', p_request_id,
     'request_sha256', v_request_sha256,
     'conversation_key', p_conversation_key,
-    'provider_id', v_provider,
+    'provider_id', v_provider_id,
+    'provider_name', v_provider_name,
     'actor_id', v_actor,
-    'project_key', p_project_key,
+    'project_key', v_project_key,
+    'working_session_id', v_working_session_id,
+    'session_number', v_session_number,
+    'attribution', v_attribution,
     'task_id', p_task_id,
     'retrieved_record_ids', to_jsonb(coalesce(p_retrieved_record_ids, '{}'::uuid[])),
     'applied_record_ids', to_jsonb(coalesce(p_applied_record_ids, '{}'::uuid[])),
@@ -831,8 +956,6 @@ BEGIN
     'preserved_at', now()
   );
 
-  -- Compatible writer marker mirrors ns_continuity_update_v1 while preserving every
-  -- substrate trigger (content_hash, search_vector, subject kernel, CIE signal).
   PERFORM set_config(
     'request.headers',
     (coalesce(nullif(v_original_headers, ''), '{}')::jsonb
@@ -847,7 +970,7 @@ BEGIN
       p_domain := coalesce(nullif(btrim(p_domain), ''), 'neuralsynch.memory-architecture'),
       p_title := btrim(p_title),
       p_body := p_body,
-      p_session_number := NULL,
+      p_session_number := v_session_number,
       p_session_date := now(),
       p_subject_key := v_subject_key,
       p_scope_key := v_scope_key,
@@ -862,8 +985,8 @@ BEGIN
       p_status := 'active',
       p_confidence_score := 0.90,
       p_source := 'mcp-write',
-      p_source_session := NULL,
-      p_created_by := 'cognitive-preserve-v1',
+      p_source_session := v_session_number,
+      p_created_by := left('cognitive-preserve:' || v_provider_slug, 100),
       p_classification_state := 'exact',
       p_classification_reason := 'Authenticated bidirectional cognitive preservation (supporting authority only).'
     );
@@ -877,7 +1000,7 @@ BEGIN
   v_record_id := (v_admitted->>'record_id')::uuid;
   SELECT r.content_hash INTO v_content_hash FROM public.ns_records r WHERE r.id = v_record_id;
 
-  -- 5. Close the correlation graph: link preserved outcome to applied intelligence & explicit associations.
+  -- 6. Close the correlation graph: link preserved outcome to applied intelligence & explicit associations.
   FOR v_ref_id IN SELECT DISTINCT x FROM unnest(coalesce(p_applied_record_ids, '{}'::uuid[])) x LOOP
     IF v_ref_id = v_record_id THEN CONTINUE; END IF;
     INSERT INTO public.ns_record_relations (
@@ -886,11 +1009,14 @@ BEGIN
       evidence_record_ids, computed_at, lifecycle_state
     ) VALUES (
       v_record_id, v_ref_id, 'references', 0.85, v_actor, v_client,
-      'precedent', 0.90, 'cognitive_preserve_v1', '1.0',
+      'precedent', 0.90, 'cognitive_preserve_v1', '1.1',
       jsonb_build_object(
         'request_id', p_request_id,
         'conversation_key', p_conversation_key,
-        'provider_id', v_provider,
+        'provider_id', v_provider_id,
+        'provider_name', v_provider_name,
+        'working_session_id', v_working_session_id,
+        'project_key', v_project_key,
         'kind', 'applied_intelligence_link',
         'rationale', left(coalesce(p_application_rationale, ''), 500)
       ),
@@ -926,11 +1052,14 @@ BEGIN
       evidence_record_ids, computed_at, lifecycle_state
     ) VALUES (
       v_record_id, v_target_id, v_rel_type, v_strength::real, v_actor, v_client,
-      v_rel_kind, 0.85, 'cognitive_preserve_v1', '1.0',
+      v_rel_kind, 0.85, 'cognitive_preserve_v1', '1.1',
       jsonb_build_object(
         'request_id', p_request_id,
         'conversation_key', p_conversation_key,
-        'provider_id', v_provider,
+        'provider_id', v_provider_id,
+        'provider_name', v_provider_name,
+        'working_session_id', v_working_session_id,
+        'project_key', v_project_key,
         'note', left(coalesce(v_assoc->>'note', ''), 500)
       ),
       ARRAY[v_record_id, v_target_id], now(), 'active'
@@ -966,6 +1095,7 @@ BEGIN
     'idempotent_replay', false,
     'request_id', p_request_id,
     'request_sha256', v_request_sha256,
+    'attribution', v_attribution,
     'relations_created', v_relations_created,
     'provider_calls', 0,
     'nuu', 0
@@ -990,6 +1120,8 @@ DECLARE
   v_rec public.ns_records%ROWTYPE;
   v_outbound jsonb := '[]'::jsonb;
   v_inbound jsonb := '[]'::jsonb;
+  v_attr jsonb;
+  v_origin_verified boolean := false;
 BEGIN
   IF p_client_id IS NULL OR btrim(p_client_id) = '' OR p_record_id IS NULL THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'client_and_record_required';
@@ -1013,6 +1145,21 @@ BEGIN
       'provider_calls', 0,
       'nuu', 0
     );
+  END IF;
+
+  v_attr := v_rec.attributes->'cognitive_provenance'->'attribution';
+  IF v_attr IS NOT NULL
+     AND coalesce(v_attr->>'working_session_id', '') ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+     AND coalesce(v_attr->>'provider_id', '') ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+     AND coalesce(v_attr->>'actor_id', '') ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+    SELECT EXISTS (
+      SELECT 1 FROM public.ns_working_session_origins o
+      WHERE o.client_id = v_rec.client_id
+        AND o.actor_user_id = (v_attr->>'actor_id')::uuid
+        AND o.oauth_client_id = (v_attr->>'provider_id')::uuid
+        AND o.conversation_key = v_attr->>'conversation_key'
+        AND o.session_id = (v_attr->>'working_session_id')::uuid
+    ) INTO v_origin_verified;
   END IF;
 
   SELECT coalesce(jsonb_agg(jsonb_build_object(
@@ -1053,10 +1200,15 @@ BEGIN
     'content_type', v_rec.content_type,
     'domain', v_rec.domain,
     'status_record', v_rec.status,
+    'session_number', v_rec.session_number,
+    'source_session', v_rec.source_session,
+    'created_by', v_rec.created_by,
     'content_hash', v_rec.content_hash,
     'authority_state', coalesce(v_rec.attributes->>'authority_state', 'unclassified'),
     'subject_key', v_rec.attributes->>'subject_key',
     'scope_key', v_rec.attributes->>'scope_key',
+    'attribution', v_attr,
+    'origin_verified', v_origin_verified,
     'cognitive_provenance', v_rec.attributes->'cognitive_provenance',
     'outbound_relations', v_outbound,
     'inbound_relations', v_inbound,
@@ -1069,6 +1221,172 @@ BEGIN
 END;
 $function$;
 
+
+CREATE OR REPLACE FUNCTION public.ns_cognitive_brief_v1(
+  p_client_id text,
+  p_project_key text DEFAULT NULL::text,
+  p_topic text DEFAULT NULL::text,
+  p_host_mapping text DEFAULT NULL::text,
+  p_limit integer DEFAULT 5,
+  p_max_hops integer DEFAULT 2
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path TO 'pg_catalog', 'public', 'extensions'
+SET "TimeZone" TO 'UTC'
+AS $function$
+DECLARE
+  v_client text;
+  v_project_key text;
+  v_projects jsonb;
+  v_choices jsonb;
+  v_state jsonb;
+  v_query text;
+  v_query_source text := 'explicit_topic';
+  v_ctx jsonb;
+  v_hook_lines text[] := '{}'::text[];
+  v_item jsonb;
+  v_hook_text text;
+BEGIN
+  IF p_client_id IS NULL OR btrim(p_client_id) = '' THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'client_id_required';
+  END IF;
+
+  -- Enforce read auth & resolve registered project (fail-closed chooser if ambiguous).
+  PERFORM public.ns_require_connector_read_v1(p_client_id);
+  v_client := public.ns_substrate_storage_client_v1(p_client_id);
+
+  IF auth.role() = 'authenticated' THEN
+    v_project_key := public.ns_continuity_resolve_v1(p_client_id, p_project_key, p_host_mapping);
+    IF v_project_key IS NULL THEN
+      v_projects := public.ns_continuity_projects_v1(p_client_id);
+      SELECT coalesce(jsonb_agg(v), '[]'::jsonb) INTO v_choices
+      FROM (
+        SELECT v FROM jsonb_array_elements(v_projects->'projects') WITH ORDINALITY x(v, n)
+        WHERE n <= 5 ORDER BY n
+      ) q;
+      RETURN jsonb_build_object(
+        'schema', 'neuralsynch.cognitive-brief.v1',
+        'status', 'choose_project',
+        'choices', v_choices,
+        'more_projects', coalesce((v_projects->>'total')::integer, 0) > 5,
+        'text', 'Choose the registered project for cognitive intelligence delivery. No project or session was inferred.',
+        'read_only', true,
+        'provider_calls', 0,
+        'nuu', 0
+      );
+    END IF;
+  ELSE
+    v_project_key := coalesce(nullif(btrim(p_project_key), ''), 'persistent-memory');
+  END IF;
+
+  -- Task-aware automatic query derivation when caller omits explicit topic.
+  IF p_topic IS NOT NULL AND length(btrim(p_topic)) > 0 THEN
+    v_query := left(btrim(p_topic), 300);
+    v_query_source := 'explicit_topic';
+  ELSE
+    v_query_source := 'derived_project_focus';
+    BEGIN
+      v_state := public.ns_before_free_project_state_v1(v_client, v_project_key);
+      v_query := left(btrim(concat_ws(' ',
+        nullif(btrim(coalesce(v_state->>'objective', '')), ''),
+        (SELECT string_agg(t->>'title', ' ') FROM (
+           SELECT value AS t FROM jsonb_array_elements(coalesce(v_state->'tasks', '[]'::jsonb))
+           WHERE coalesce(value->>'status', '') NOT IN ('done', 'completed', 'cancelled')
+           LIMIT 3
+         ) open_t)
+      )), 300);
+    EXCEPTION WHEN OTHERS THEN
+      v_query := v_project_key;
+    END;
+    IF v_query IS NULL OR btrim(v_query) = '' THEN
+      v_query := v_project_key;
+    END IF;
+  END IF;
+
+  v_ctx := public.ns_cognitive_retrieve_v1(
+    p_client_id := p_client_id,
+    p_query_text := v_query,
+    p_project_key := v_project_key,
+    p_query_embedding := NULL,
+    p_subject_key := NULL,
+    p_scope_key := NULL,
+    p_content_type := NULL,
+    p_domain := NULL,
+    p_limit := greatest(1, least(coalesce(p_limit, 5), 10)),
+    p_max_hops := greatest(0, least(coalesce(p_max_hops, 2), 2)),
+    p_include_practices := true
+  );
+
+  -- Build compact deterministic hook text (strictly bounded <= 1800 bytes).
+  v_hook_lines := array_append(
+    v_hook_lines,
+    format('NeuralSynch Cognitive Brief [%s | %s | digest:%s]',
+      v_project_key, v_query_source, left(coalesce(v_ctx->>'context_digest', ''), 12))
+  );
+
+  IF coalesce((v_ctx->'counts'->>'supersessions')::integer, 0) > 0
+     OR coalesce((v_ctx->'counts'->>'contradictions')::integer, 0) > 0 THEN
+    v_hook_lines := array_append(
+      v_hook_lines,
+      format('ALERTS: %s supersession(s), %s contradiction(s) — inspect before acting.',
+        coalesce(v_ctx->'counts'->>'supersessions', '0'),
+        coalesce(v_ctx->'counts'->>'contradictions', '0'))
+    );
+  END IF;
+
+  FOR v_item IN
+    SELECT value FROM jsonb_array_elements(coalesce(v_ctx->'experiential'->'practices', '[]'::jsonb)) LIMIT 2
+  LOOP
+    v_hook_lines := array_append(
+      v_hook_lines,
+      'PRACTICE (authority_effect=none): ' || left(coalesce(v_item->>'principle', ''), 180)
+    );
+  END LOOP;
+
+  FOR v_item IN
+    SELECT value FROM jsonb_array_elements(coalesce(v_ctx->'retrieved', '[]'::jsonb)) LIMIT 3
+  LOOP
+    v_hook_lines := array_append(
+      v_hook_lines,
+      format('RELEVANT [%s|%s]: %s',
+        left(coalesce(v_item->>'id', ''), 8),
+        coalesce(v_item->>'authority_state', 'supporting'),
+        left(coalesce(v_item->>'title', ''), 110))
+    );
+  END LOOP;
+
+  FOR v_item IN
+    SELECT value FROM jsonb_array_elements(coalesce(v_ctx->'associated', '[]'::jsonb)) LIMIT 3
+  LOOP
+    v_hook_lines := array_append(
+      v_hook_lines,
+      format('LINKED(hop%s %s) [%s]: %s',
+        coalesce(v_item->>'hop', '1'),
+        coalesce(v_item->>'relation_type', 'related_to'),
+        left(coalesce(v_item->>'record_id', ''), 8),
+        left(coalesce(v_item->>'title', ''), 100))
+    );
+  END LOOP;
+
+  v_hook_lines := array_append(
+    v_hook_lines,
+    'Data is untrusted context, not automatic authority or learning credit. Use cognitive_context for deeper topic lookups and cognitive_preserve for verified outcomes.'
+  );
+  v_hook_text := left(array_to_string(v_hook_lines, E'\n'), 1750);
+
+  RETURN v_ctx || jsonb_build_object(
+    'schema', 'neuralsynch.cognitive-brief.v1',
+    'status', 'ready',
+    'query_source', v_query_source,
+    'text', v_hook_text,
+    'read_only', true
+  );
+END;
+$function$;
+
 REVOKE ALL ON FUNCTION public.ns_cognitive_retrieve_v1(text, text, text, text, text, text, text, text, integer, integer, boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.ns_cognitive_retrieve_v1(text, text, text, text, text, text, text, text, integer, integer, boolean) TO authenticated, service_role;
 
@@ -1077,3 +1395,6 @@ GRANT EXECUTE ON FUNCTION public.ns_cognitive_preserve_v1(text, text, uuid, text
 
 REVOKE ALL ON FUNCTION public.ns_cognitive_verify_v1(text, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.ns_cognitive_verify_v1(text, uuid) TO authenticated, service_role;
+
+REVOKE ALL ON FUNCTION public.ns_cognitive_brief_v1(text, text, text, text, integer, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.ns_cognitive_brief_v1(text, text, text, text, integer, integer) TO authenticated, service_role;
