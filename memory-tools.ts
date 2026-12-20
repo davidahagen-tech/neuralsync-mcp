@@ -1,5 +1,6 @@
 import { checkpointBank } from "./bank-continuity.ts";
 import { callContinuity, CONTINUITY_TOOLS_SCHEMA } from "./continuity-tools.ts";
+import { callCognitive, COGNITIVE_TOOLS_SCHEMA } from "./cognitive-tools.ts";
 import { callCommitment, COMMITMENT_SCHEMA } from "./commitment-tools.ts";
 import { callWorkEpisode, WORK_EPISODE_SCHEMA } from "./work-episode-tools.ts";
 import {
@@ -154,6 +155,10 @@ export class MemoryToolHandler {
         case "continuity_verify":
         case "continuity_items":
           return await callContinuity(tool.name, tool.arguments);
+        case "cognitive_context":
+        case "cognitive_preserve":
+        case "cognitive_verify":
+          return await callCognitive(tool.name, tool.arguments);
         case "memory_read":
           return await this.handleMemoryRead(tool.arguments);
         case "memory_write":
@@ -1469,6 +1474,7 @@ export const ALL_TOOLS_SCHEMA = [
   WORK_EPISODE_SCHEMA,
   ...CONTINUITY_TOOLS_SCHEMA,
   ...SESSION_TOOLS_SCHEMA,
+  ...COGNITIVE_TOOLS_SCHEMA,
 ];
 import {
   callPersonalCompanion,
