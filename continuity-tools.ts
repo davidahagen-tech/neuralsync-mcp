@@ -191,8 +191,6 @@ const fields: Record<string, string[]> = {
   ],
 };
 
-/** Validate JSON without imposing a preservation-size quota. The length is
- * diagnostic only; retrieval limits never truncate the durable write. */
 export function checkpointSerializedLength(value: unknown): number {
   if (Array.isArray(value)) {
     return 2 + Math.max(0, value.length - 1) * 2 +
@@ -212,7 +210,6 @@ export function checkpointSerializedLength(value: unknown): number {
 }
 
 function invalidCheckpoint(reason: string, field: string, recovery: string, counts = {}) : never {
-  // Only schema names and counts; never log submitted content or credentials.
   throw Error(JSON.stringify({ code: "INVALID_CHECKPOINT", reason, field,
     written: false, recovery, ...counts }));
 }
@@ -227,7 +224,7 @@ export function validateCheckpoint(args: Record<string, unknown>) {
   if (!Array.isArray(args.changes)) {
     invalidCheckpoint("ARRAY_REQUIRED", "changes", "Supply an array of structured continuity events.");
   }
-  checkpointSerializedLength(args.changes); // Reject non-JSON values, not retained intelligence size.
+  checkpointSerializedLength(args.changes);
   for (let i = 0; i < args.changes.length; i++) {
     const value = args.changes[i]?.value;
     if (typeof value === "string" && value.length < 1) {
@@ -235,6 +232,105 @@ export function validateCheckpoint(args: Record<string, unknown>) {
     }
   }
 }
+function utf8Truncate(text: string, maxBytes: number): string {
+  const enc = new TextEncoder();
+  if (enc.encode(text).length <= maxBytes) return text;
+  let lo = 0;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (enc.encode(text.slice(0, mid)).length <= maxBytes) lo = mid;
+    else hi = mid - 1;
+  }
+  return text.slice(0, lo);
+}
+
+function buildCompactCognitiveDelivery(brief: Record<string, unknown>) {
+  const raw = brief as unknown as CognitiveContextRaw;
+  const synthesis = synthesizeCognitiveGuidance(raw);
+  const retrieved = Array.isArray(raw.retrieved)
+    ? raw.retrieved.slice(0, 4).map((r) => ({
+      id: r.id,
+      title: r.title,
+      authority_state: r.authority_state,
+      content_type: r.content_type,
+      rrf_score: r.rrf_score,
+    }))
+    : [];
+  const associated = Array.isArray(raw.associated)
+    ? raw.associated.slice(0, 4).map((a) => ({
+      record_id: a.record_id,
+      hop: a.hop,
+      relation_type: a.relation_type,
+      title: a.title,
+    }))
+    : [];
+  return {
+    schema: "neuralsynch.cognitive-auto-delivery.v1",
+    delivery_mode: "automatic_with_continuity_resume",
+    query_source: brief.query_source ?? "derived_project_focus",
+    context_digest: raw.context_digest ?? null,
+    counts: raw.counts ?? {},
+    alerts: {
+      supersessions: Array.isArray(raw.alerts?.supersessions) ? raw.alerts.supersessions.slice(0, 3) : [],
+      contradictions: Array.isArray(raw.alerts?.contradictions) ? raw.alerts.contradictions.slice(0, 3) : [],
+    },
+    practices: Array.isArray(raw.experiential?.practices)
+      ? raw.experiential.practices.slice(0, 2)
+      : [],
+    retrieved,
+    associated,
+    synthesis,
+    authority_effect: "none",
+    learning_credit: "none",
+    read_only: true,
+    provider_calls: 0,
+    nuu: 0,
+  };
+}
+
+async function fetchAutoCognitiveBrief(
+  args: Record<string, unknown>,
+  projectKey: string | null,
+  topic: string | null,
+  fetcher: typeof fetch,
+): Promise<Record<string, unknown> | null> {
+  try {
+    const resp = await fetcher(
+      `${Deno.env.get("SUPABASE_URL") ?? DEFAULT_SUPABASE_URL}/rest/v1/rpc/ns_cognitive_brief_v1`,
+      {
+        method: "POST",
+        redirect: "error",
+        headers: {
+          Authorization: `Bearer ${args.__access_token}`,
+          apikey: Deno.env.get("SUPABASE_PUBLISHABLE_KEY") ??
+            DEFAULT_SUPABASE_PUBLISHABLE_KEY,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          p_client_id: args.client_id,
+          p_project_key: projectKey,
+          p_topic: topic,
+          p_host_mapping: args.host_mapping ?? null,
+          p_limit: 4,
+          p_max_hops: 2,
+        }),
+        signal: AbortSignal.timeout(4000),
+      },
+    );
+    if (!resp.ok) return null;
+    const rawText = await resp.text();
+    if (!rawText || rawText.length > 100000) return null;
+    const parsed = JSON.parse(rawText);
+    if (!parsed || parsed.status !== "ready" || parsed.schema !== "neuralsynch.cognitive-brief.v1") {
+      return null;
+    }
+    return parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
 export async function callContinuity(
   name: string,
   args: Record<string, unknown>,
@@ -279,7 +375,8 @@ export async function callContinuity(
     validateCheckpoint(args);
   }
   const state = name === "continuity_resume" && args.detail === "state";
-  const topicResume = name === "continuity_resume" && typeof args.topic === "string" && args.topic.trim().length > 0;
+  const hasTopic = name === "continuity_resume" && typeof args.topic === "string" && args.topic.trim().length > 0;
+  const topicResume = hasTopic && !state;
   const fn = name === "continuity_resume"
     ? (topicResume ? "ns_cognitive_brief_v1" : state ? "ns_project_state_v1" : "ns_resume_brief_v1")
     : name === "continuity_projects"
@@ -328,7 +425,6 @@ export async function callContinuity(
       p_host_mapping: args.host_mapping ?? null,
     });
   }
-  // Existing user-token RPC pattern. Never service_role, edge classifier or model.
   const send = () => fetcher(
     `${Deno.env.get("SUPABASE_URL") ?? DEFAULT_SUPABASE_URL}/rest/v1/rpc/${fn}`,
     {
@@ -346,9 +442,6 @@ export async function callContinuity(
   );
   let r: Response | undefined;
   let text = "";
-  // One transport-only recovery of an uncertain update. The identical UUID and
-  // body let the existing SQL idempotency ledger recover a committed response.
-  // Checkpoint has no caller idempotency key, so it is never silently retried.
   for (let attempt = 0; attempt < (name === "continuity_update" ? 2 : 1); attempt++) {
     try {
       r = await send();
@@ -396,14 +489,44 @@ export async function callContinuity(
       }],
     };
   }
+  const autoCogBrief =
+    name === "continuity_resume" &&
+      !topicResume &&
+      (state || Boolean(args.hook_event)) &&
+      result.status !== "choose_project"
+      ? await fetchAutoCognitiveBrief(
+        args,
+        typeof result.project_key === "string"
+          ? result.project_key
+          : (typeof args.project_key === "string" ? args.project_key : null),
+        hasTopic ? (args.topic as string).trim() : null,
+        fetcher,
+      )
+      : null;
+
   if (args.hook_event) {
-    const context = result.status === "choose_project"
+    let context = result.status === "choose_project"
       ? JSON.stringify({
         message: result.text,
         choices: result.choices,
         more_projects: result.more_projects,
       })
       : result.text;
+    if (
+      result.status !== "choose_project" &&
+      typeof context === "string" &&
+      autoCogBrief &&
+      typeof autoCogBrief.text === "string" &&
+      autoCogBrief.text.trim().length > 0
+    ) {
+      const enc = new TextEncoder();
+      const baseBytes = enc.encode(context).length;
+      const sep = "\n\n";
+      const remaining = 2380 - baseBytes - enc.encode(sep).length;
+      if (remaining > 80) {
+        context = context + sep + utf8Truncate(autoCogBrief.text.trim(), remaining);
+      }
+    }
     if (
       typeof context !== "string" ||
       new TextEncoder().encode(context).length > 2400
@@ -422,11 +545,26 @@ export async function callContinuity(
       }],
     };
   }
-  // Do not include a duplicate structuredContent copy of the full brief.
   if (topicResume && result.status !== "choose_project") {
     const synthesis = synthesizeCognitiveGuidance(result as CognitiveContextRaw);
     return {
       content: [{ type: "text", text: JSON.stringify({ ...result, synthesis }, null, 2) }],
+      isError: false,
+    };
+  }
+  if (autoCogBrief) {
+    return {
+      content: [{
+        type: "text",
+        text: JSON.stringify(
+          {
+            ...result,
+            cognitive_intelligence: buildCompactCognitiveDelivery(autoCogBrief),
+          },
+          null,
+          2,
+        ),
+      }],
       isError: false,
     };
   }
