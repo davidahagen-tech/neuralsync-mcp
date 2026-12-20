@@ -80,7 +80,6 @@ export interface GovernanceStatusPayload {
   };
 }
 
-// Mirrors paired751/governance.ts Conduct type verbatim
 export interface CompanionConductProjection {
   level: "green" | "amber" | "unknown";
   label: string;
@@ -91,14 +90,12 @@ export interface CompanionConductProjection {
   corrected: boolean;
 }
 
-// Mirrors app/src/lib/cognition/outcomeFactors.ts Factor type verbatim
 export type EffectivenessFactor =
   | "stale-decision"
   | "contradiction"
   | "instruction"
   | "rework";
 
-// Mirrors app/src/lib/cognition/effectiveness.ts EffectivenessEvidence type verbatim
 export interface CompanionEffectivenessEvidence {
   id: string;
   conversation: string;
@@ -125,11 +122,11 @@ export interface GovernanceRealtimeSubscriptionSpec {
 }
 
 export function buildGovernanceRealtimeSubscriptionPlan(
-  clientId: string,
-  projectKey: string,
+  clientId: string | undefined,
+  projectKey: string | undefined,
 ): GovernanceRealtimeSubscriptionSpec {
-  const safeClient = clientId.replace(/[^a-zA-Z0-9._-]/g, "");
-  const safeProject = projectKey.replace(/[^a-zA-Z0-9._-]/g, "");
+  const safeClient = String(clientId ?? "").replace(/[^a-zA-Z0-9._-]/g, "");
+  const safeProject = String(projectKey ?? "").replace(/[^a-zA-Z0-9._-]/g, "");
   return {
     channel: `ns-governance:${safeClient}:${safeProject}`,
     schema: "public",
@@ -268,7 +265,6 @@ export function projectGovernanceStatusToCompanion(
     };
   }
 
-  // Deduplicated AI Effectiveness Evidence (1 incident_key -> at most 1 evidence item, dismissed excluded)
   const seenIncidents = new Set<string>();
   const primaryConv = hostRows[0]?.conversation_key ?? status.project_key;
   const effectivenessEvidence: CompanionEffectivenessEvidence[] = [];
@@ -295,7 +291,6 @@ export function projectGovernanceStatusToCompanion(
     });
   }
 
-  // CIE Qualified Signals: strictly verified_resolved + non-null verified_by_record_id ONLY
   const cieQualifiedSignals: CieQualifiedSignal[] = [];
   for (const tr of status.recent_trace ?? []) {
     if (
