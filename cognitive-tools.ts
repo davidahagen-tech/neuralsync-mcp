@@ -76,6 +76,14 @@ export const COGNITIVE_RPC_CONTRACTS = {
     "p_client_id",
     "p_record_id",
   ],
+  ns_cognitive_brief_v1: [
+    "p_client_id",
+    "p_project_key",
+    "p_topic",
+    "p_host_mapping",
+    "p_limit",
+    "p_max_hops",
+  ],
 } as const;
 
 const str = (max = 160) => ({ type: "string", minLength: 1, maxLength: max });
@@ -101,9 +109,16 @@ export const COGNITIVE_TOOLS_SCHEMA = [
           minLength: 1,
           maxLength: 500,
           description:
-            "Natural-language topic, problem, or requirement to retrieve and associate cognitive context for.",
+            "Natural-language topic, problem, or requirement to retrieve and associate cognitive context for. Optional when project_key or host_mapping is provided (auto-derives task-aware query from active project state).",
         },
         project_key: str(80),
+        host_mapping: str(600),
+        hook_event: {
+          type: "string",
+          enum: ["SessionStart", "UserPromptSubmit"],
+          description:
+            "Optional hook event for automatic task-aware hook delivery (returns bounded hookSpecificOutput.additionalContext <= 2400 bytes).",
+        },
         subject_key: str(160),
         scope_key: str(160),
         content_type: str(80),
@@ -125,7 +140,6 @@ export const COGNITIVE_TOOLS_SCHEMA = [
           description: "Include ratified ns_learning practices if granted (default true).",
         },
       },
-      required: ["query"],
     },
   },
   {
@@ -260,6 +274,8 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
     "client_id",
     "query",
     "project_key",
+    "host_mapping",
+    "hook_event",
     "subject_key",
     "scope_key",
     "content_type",
@@ -423,17 +439,78 @@ export async function callCognitive(
   const clientId = args.client_id as string;
 
   if (name === "cognitive_context") {
-    if (typeof args.query !== "string" || !args.query.trim() || args.query.length > 500) {
+    const hasQuery = typeof args.query === "string" && args.query.trim().length > 0;
+    const hasHook = args.hook_event !== undefined;
+    const hasHostMapping = typeof args.host_mapping === "string" && args.host_mapping.trim().length > 0;
+    if (hasQuery && (args.query as string).length > 500) {
       throw new Error("INVALID_COGNITIVE_INPUT: query must be 1..500 characters");
     }
-    const embedding = embedder ? await embedder(args.query) : null;
+    if (hasHook && !["SessionStart", "UserPromptSubmit"].includes(String(args.hook_event))) {
+      throw new Error("INVALID_COGNITIVE_INPUT: hook_event must be SessionStart or UserPromptSubmit");
+    }
+    if (!hasQuery && !hasHostMapping && typeof args.project_key !== "string") {
+      throw new Error("INVALID_COGNITIVE_INPUT: query, project_key, or host_mapping is required");
+    }
+
+    // Automatic task-aware brief mode: when hook_event, host_mapping, or omitted query is used,
+    // call single-round-trip ns_cognitive_brief_v1 so hooks & startup delivery stay fast and bounded.
+    if (hasHook || hasHostMapping || !hasQuery) {
+      const briefBody: Record<string, unknown> = {
+        p_client_id: clientId,
+        p_project_key: typeof args.project_key === "string" ? args.project_key.trim() : null,
+        p_topic: hasQuery ? (args.query as string).trim() : null,
+        p_host_mapping: hasHostMapping ? (args.host_mapping as string).trim() : null,
+        p_limit: typeof args.limit === "number" ? args.limit : 5,
+        p_max_hops: typeof args.max_hops === "number" ? args.max_hops : 2,
+      };
+      const res = await callSupabaseRpc("ns_cognitive_brief_v1", briefBody, accessToken, fetcher, 0);
+      if (!res.ok) {
+        return { content: [{ type: "text", text: res.text }], isError: true };
+      }
+      const raw = JSON.parse(res.text);
+      if (hasHook) {
+        const context = raw.status === "choose_project"
+          ? JSON.stringify({
+            message: raw.text,
+            choices: raw.choices,
+            more_projects: raw.more_projects,
+          })
+          : raw.text;
+        if (typeof context !== "string" || new TextEncoder().encode(context).length > 2400) {
+          throw new Error("COGNITIVE_HOOK_BOUND");
+        }
+        return {
+          content: [{
+            type: "text",
+            text: JSON.stringify({
+              hookSpecificOutput: {
+                hookEventName: args.hook_event,
+                additionalContext: context,
+              },
+            }),
+          }],
+        };
+      }
+      if (raw.status === "choose_project") {
+        return { content: [{ type: "text", text: JSON.stringify(raw, null, 2) }] };
+      }
+      const synthesis = synthesizeCognitiveGuidance(raw as CognitiveContextRaw);
+      return {
+        content: [{
+          type: "text",
+          text: JSON.stringify({ ...raw, synthesis }, null, 2),
+        }],
+      };
+    }
+
+    const embedding = embedder ? await embedder(args.query as string) : null;
     const embeddingLiteral = Array.isArray(embedding) && embedding.length === 1024
       ? `[${embedding.join(",")}]`
       : null;
 
     const rpcBody: Record<string, unknown> = {
       p_client_id: clientId,
-      p_query_text: args.query.trim(),
+      p_query_text: (args.query as string).trim(),
       p_project_key: typeof args.project_key === "string" ? args.project_key.trim() : null,
       p_query_embedding: embeddingLiteral,
       p_subject_key: typeof args.subject_key === "string" ? args.subject_key.trim() : null,
@@ -524,6 +601,7 @@ export async function callCognitive(
           verification: {
             status: hashMatched ? "storage_verified" : "readback_mismatch",
             storage_verified: hashMatched,
+            origin_verified: verified.origin_verified === true,
             outbound_relation_count: Array.isArray(verified.outbound_relations)
               ? verified.outbound_relations.length
               : 0,
