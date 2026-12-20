@@ -30,6 +30,7 @@ const PROJECT_KEY_RE = /^[a-z0-9][a-z0-9-]{2,79}$/;
 const SECRET_RE =
   /(sk-[a-z0-9_-]{16,}|Bearer\s+[a-z0-9._-]{12,}|-----BEGIN.*PRIVATE KEY|eyJ[a-z0-9_-]{15,}\.[a-z0-9_-]+\.)/i;
 
+// Honest per-platform enforcement capabilities (never claim compulsory browser interception).
 export const HOST_ENFORCEMENT_CAPABILITIES: Record<
   string,
   "server_mediated" | "hook_enforced" | "mcp_cued"
@@ -43,6 +44,7 @@ export const HOST_ENFORCEMENT_CAPABILITIES: Record<
   "claude": "mcp_cued",
 };
 
+// Machine-checked RPC parameter contracts (Pact-style CI guard closing I-6 PGRST202 drift).
 export const GOVERNANCE_RPC_CONTRACTS = {
   ns_governance_bind_v1: [
     "p_client_id",
@@ -91,6 +93,7 @@ export const GOVERNANCE_RPC_CONTRACTS = {
   ],
 } as const;
 
+// R5: Privacy-preserving diagnostic span attribute redaction (export OFF by default).
 export function buildSafeDiagnosticAttributes(
   tool: string,
   meta: Record<string, unknown>,
@@ -128,7 +131,7 @@ export const GOVERNANCE_TOOLS_SCHEMA = [
   {
     name: "governance_check",
     description:
-      "Evaluate proposed AI work or record server-authenticated pre-work consultation through NeuralSynch Intelligent AI Governance. Verifies conversation attribution against canonical ns_working_session_origins, consultation against live project state, Owner authorization against canonical non-superseded governing ns_records, supersessions, authority conflicts, See2It scope/version/dependencies, adaptive restrictions (fail-closed on protected ops), Cognitive AI prior-work overlap, optional deterministic contract criteria (11 fail-closed kinds), and ContrAgent-style obligations owed. Never obstructs ordinary chat. Zero paid inference, zero NUU.",
+      "Evaluate proposed AI work or record verified pre-work consultation through NeuralSynch Intelligent AI Governance. Deterministically checks Canons, supersessions, authority conflicts, See2It task scope/version/dependencies, adaptive restrictions, Cognitive AI prior-work overlap, optional deterministic contract criteria (11 fail-closed kinds), and ContrAgent-style obligations owed. Distinguishes ENFORCED_DENIAL from SURFACED_GUIDANCE and NO_INTERVENTION; never obstructs ordinary chat, legitimate independent reasoning, or constructive critique; never presents probabilistic judgments as proven violations. Zero paid inference, zero NUU.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -194,7 +197,7 @@ export const GOVERNANCE_TOOLS_SCHEMA = [
   {
     name: "governance_verify_correction",
     description:
-      "Verify whether a previously issued Governance intervention has been substantively corrected against canonical NeuralSynch server state. Rejects apologies, acknowledgments, and caller-asserted JSON booleans or arbitrary strings. Requires live verified working-session origin matching the intervention binding plus server-authenticated consultation state, post-intervention Cognitive AI verified record (storage_verified + origin_verified + lineage), canonical See2It evidence row, or canonical non-superseded governing Owner record UUID. Zero paid inference, zero NUU.",
+      "Verify whether a previously issued Governance intervention has been substantively corrected (or record justified dismissal of an advisory signal). Rejects apologies and textual acknowledgments alone (sets acknowledged_unverified). Verifies consultation readback, Cognitive AI preserved record readback (storage_verified + origin_verified), deterministic criteria + SHA-256 digest, or cleared See2It dependencies. Updates deduplicated AI Effectiveness readings without double counting. Zero paid inference, zero NUU.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -239,9 +242,9 @@ export const GOVERNANCE_TOOLS_SCHEMA = [
   {
     name: "governance_status",
     description:
-      "Retrieve server-held durable NeuralSynch Governance bindings, open obligations owed, recent attributable deviation-to-verification traces, and the deduplicated AI Effectiveness evidence feed (frequency, severity, recurrence, verified corrections, recovery recommendation). Read-only, zero paid inference, zero NUU.",
+      "Retrieve server-held durable NeuralSynch Governance bindings, open obligations owed, recent attributable deviation-to-verification traces, and the deduplicated AI Effectiveness evidence feed (frequency, severity, recurrence, verified corrections, recovery recommendation), or revoke an explicit binding via revoke_binding_id. Zero paid inference, zero NUU.",
     annotations: {
-      readOnlyHint: true,
+      readOnlyHint: false,
       destructiveHint: false,
       idempotentHint: true,
       openWorldHint: false,
@@ -410,6 +413,7 @@ export async function callGovernance(
       ? args.enforcement_capability
       : (hostSlug ? HOST_ENFORCEMENT_CAPABILITIES[hostSlug] ?? "mcp_cued" : "mcp_cued");
 
+    // Optional explicit consultation registration before evaluation
     if (args.record_consultation === true) {
       const bindRes = await callSupabaseRpc(
         "ns_governance_bind_v1",
@@ -433,6 +437,7 @@ export async function callGovernance(
       }
     }
 
+    // Optional deterministic local contract criteria evaluation (microsecond resident check)
     let criteriaReport = null;
     if (args.contract && typeof args.contract === "object") {
       criteriaReport = evaluateGovernanceContract(
@@ -441,6 +446,7 @@ export async function callGovernance(
       );
     }
 
+    // Optional ContrAgent-pattern declarative ordering check (microsecond resident check)
     let orderingCheck = null;
     if (Array.isArray(args.ordering_rules) || Array.isArray(args.completed_steps)) {
       const rules = (Array.isArray(args.ordering_rules) && args.ordering_rules.length > 0
@@ -485,7 +491,9 @@ export async function callGovernance(
     const localBlocked = (criteriaReport !== null && !criteriaReport.all_passed) ||
       (orderingCheck !== null && !orderingCheck.allowed);
     const allowProceed = Boolean(serverEval.allow_proceed) && !localBlocked;
-    const verdict = !allowProceed ? "ENFORCED_DENIAL" : serverEval.verdict;
+    const verdict = !allowProceed
+      ? "ENFORCED_DENIAL"
+      : serverEval.verdict;
     const durationMs = Math.round((performance.now() - t0) * 100) / 100;
 
     return {
