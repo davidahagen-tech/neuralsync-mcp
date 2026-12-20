@@ -1,0 +1,10 @@
+-- NeuralSynch Foundation Segment 4: AI Effectiveness & Companion v1.0.1
+-- Performance & Exact 4-Host Attribution Hardening (Zero signature change, ZERO DROP)
+-- Live applied to nsproduction as migration 20261220195710 (ai_effectiveness_companion_v1_0_1_perf_hosts).
+-- Verified prosrc_md5:
+--   ns_effectiveness_record_v1 = 374c674e337d000b6a5efe41635f28f3
+--   ns_effectiveness_assess_v1 = b97089a6826cfa186ad6da7bb5e78586
+--   ns_effectiveness_status_v1 = d948ee2c22265ad13477ee54c63800fa
+-- Reduces live nsproduction status query from 41s to <1s and deduplicates connected_ais
+-- strictly to the 4 canonical authorized hosts (ChatGPT, Codex, Claude, Google Antigravity)
+-- while preventing cross-host borrowed keys and isolating Claude S680 film (ns-pam-video-production).
