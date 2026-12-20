@@ -39,6 +39,11 @@ import { RESULT_RESOURCE, resultResourceContents } from "./result-view.ts";
 import { ALL_TOOLS_SCHEMA, MemoryToolHandler } from "./memory-tools.ts";
 import { callGovernance, GOVERNANCE_TOOLS_SCHEMA } from "./governance-tools.ts";
 import {
+  callContinuityLifecycle,
+  CONTINUITY_LIFECYCLE_TOOL_NAMES,
+  CONTINUITY_LIFECYCLE_TOOLS_SCHEMA,
+} from "./continuity-lifecycle-tools.ts";
+import {
   authenticateMCPRequest,
   bindToolArguments,
   DEFAULT_SUPABASE_URL,
@@ -59,6 +64,7 @@ const GOVERNANCE_TOOL_NAMES = new Set([
 const SERVER_TOOLS_SCHEMA = [
   ...ALL_TOOLS_SCHEMA,
   ...GOVERNANCE_TOOLS_SCHEMA,
+  ...CONTINUITY_LIFECYCLE_TOOLS_SCHEMA,
 ];
 
 export interface MCPRequest {
@@ -315,6 +321,8 @@ export class MCPServer {
         : (args || {});
       const result = GOVERNANCE_TOOL_NAMES.has(name)
         ? await callGovernance(name, boundArgs)
+        : CONTINUITY_LIFECYCLE_TOOL_NAMES.has(name)
+        ? await callContinuityLifecycle(name, boundArgs)
         : await this.toolHandler.handleToolCall({
           name,
           arguments: boundArgs,
