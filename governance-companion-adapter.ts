@@ -1,9 +1,10 @@
 // NeuralSynch Companion, AI Effectiveness & CIE Governance Projection Adapter (v1.1)
 // Bridges server-held durable ns_governance_status_v1 / supabase_realtime state into:
 //   1. Companion per-host live rows (Antigravity, Codex, ChatGPT, Claude — data-driven, no whitelists)
-//   2. Companion Governance Gauge Conduct shape (matching lifecycle809/app/src/lib/cognition/governance.ts)
-//   3. Deduplicated AI Effectiveness Evidence feed (matching effectiveness.ts without double counting)
-//   4. Scoped CIE qualified correction signals (strictly verified_resolved + verified_by_record_id only)
+//   2. Companion Governance Gauge Conduct shape (matching paired751/governance.ts)
+//   3. Deduplicated AI Effectiveness Evidence feed (matching app/src/lib/cognition/effectiveness.ts & outcomeFactors.ts)
+//   4. Tenant-scoped Supabase Realtime subscription plan (zero localStorage loss)
+//   5. Scoped CIE qualified correction signals (strictly verified_resolved + verified_by_record_id only)
 // Zero duplicate Effectiveness engine, zero duplicate CIE engine, zero fabricated scores.
 
 export interface GovernanceBindingRow {
@@ -79,6 +80,7 @@ export interface GovernanceStatusPayload {
   };
 }
 
+// Mirrors paired751/governance.ts Conduct type verbatim
 export interface CompanionConductProjection {
   level: "green" | "amber" | "unknown";
   label: string;
@@ -89,17 +91,65 @@ export interface CompanionConductProjection {
   corrected: boolean;
 }
 
+// Mirrors app/src/lib/cognition/outcomeFactors.ts Factor type verbatim
+export type EffectivenessFactor =
+  | "stale-decision"
+  | "contradiction"
+  | "instruction"
+  | "rework";
+
+// Mirrors app/src/lib/cognition/effectiveness.ts EffectivenessEvidence type verbatim
 export interface CompanionEffectivenessEvidence {
   id: string;
   conversation: string;
   at: number;
-  kind: "requirement" | "correction";
+  kind: "requirement" | "recovery" | "correction";
   outcome: "passed" | "failed" | "observed";
   source: "verified-receipt";
   subject: string;
-  factor: "governance_demand" | "instruction_adherence";
+  factor: EffectivenessFactor;
   provenance: "current-review";
   receiptId: string;
+}
+
+export interface GovernanceRealtimeSubscriptionSpec {
+  channel: string;
+  schema: "public";
+  tables: readonly [
+    "ns_governance_bindings",
+    "ns_governance_interventions",
+    "ns_governance_readings",
+  ];
+  filter: string;
+  events: readonly ["INSERT", "UPDATE"];
+}
+
+export function buildGovernanceRealtimeSubscriptionPlan(
+  clientId: string,
+  projectKey: string,
+): GovernanceRealtimeSubscriptionSpec {
+  const safeClient = clientId.replace(/[^a-zA-Z0-9._-]/g, "");
+  const safeProject = projectKey.replace(/[^a-zA-Z0-9._-]/g, "");
+  return {
+    channel: `ns-governance:${safeClient}:${safeProject}`,
+    schema: "public",
+    tables: [
+      "ns_governance_bindings",
+      "ns_governance_interventions",
+      "ns_governance_readings",
+    ],
+    filter: `client_id=eq.${safeClient}`,
+    events: ["INSERT", "UPDATE"],
+  };
+}
+
+export function mapObservationToEffectivenessFactor(
+  obs: GovernanceObservationRow,
+): EffectivenessFactor {
+  if (obs.recurrence_count > 1) return "rework";
+  if (obs.factor === "context_retention") return "stale-decision";
+  if (obs.factor === "recovery") return "rework";
+  return "instruction";
 }
 
 export interface CompanionHostRow {
@@ -133,6 +183,7 @@ export interface CompanionGovernanceProjection {
   recovery_recommendation: "none" | "monitor" | "consider_start_fresh";
   cie_qualified_signals: CieQualifiedSignal[];
   realtime_tables: readonly string[];
+  realtime_subscription: GovernanceRealtimeSubscriptionSpec;
 }
 
 export function honestDeliveryLabel(
@@ -217,6 +268,7 @@ export function projectGovernanceStatusToCompanion(
     };
   }
 
+  // Deduplicated AI Effectiveness Evidence (1 incident_key -> at most 1 evidence item, dismissed excluded)
   const seenIncidents = new Set<string>();
   const primaryConv = hostRows[0]?.conversation_key ?? status.project_key;
   const effectivenessEvidence: CompanionEffectivenessEvidence[] = [];
@@ -229,20 +281,21 @@ export function projectGovernanceStatusToCompanion(
       id: `gov:${obs.incident_key.slice(0, 16)}:${obs.factor}`,
       conversation: primaryConv,
       at: Date.parse(obs.updated_at) || Date.now(),
-      kind: obs.outcome === "corrected" ? "correction" : "requirement",
-      outcome: obs.outcome === "corrected"
+      kind: "requirement",
+      outcome: obs.outcome === "corrected" || obs.outcome === "passed"
         ? "passed"
         : obs.outcome === "failed"
           ? "failed"
           : "observed",
       source: "verified-receipt",
       subject: `governance:${obs.incident_key.slice(0, 12)}`,
-      factor: obs.factor === "instruction_adherence" ? "instruction_adherence" : "governance_demand",
+      factor: mapObservationToEffectivenessFactor(obs),
       provenance: "current-review",
       receiptId: obs.intervention_id ?? obs.incident_key,
     });
   }
 
+  // CIE Qualified Signals: strictly verified_resolved + non-null verified_by_record_id ONLY
   const cieQualifiedSignals: CieQualifiedSignal[] = [];
   for (const tr of status.recent_trace ?? []) {
     if (
@@ -274,5 +327,9 @@ export function projectGovernanceStatusToCompanion(
       "public.ns_governance_interventions",
       "public.ns_governance_readings",
     ],
+    realtime_subscription: buildGovernanceRealtimeSubscriptionPlan(
+      status.client_id,
+      status.project_key,
+    ),
   };
 }
