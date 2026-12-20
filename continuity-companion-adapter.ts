@@ -1,0 +1,216 @@
+// NeuralSynch Persistent AI Memory & Conversation Continuity — Companion & Effectiveness Adapter (v1.0)
+// Commission: See2It 767952d2-97a7-4a73-8cf8-39a5f026abe5 (Antigravity)
+// Bridges server-held durable ns_continuity_transitions & ns_continuity_compaction_events into:
+//   1. Companion Start Fresh Readiness & RecoveryPanel state (nativeTransition.ts compatible)
+//   2. Cross-host & cross-device active origin visibility (ChatGPT, Codex, Claude, Antigravity)
+//   3. Deduplicated AI Effectiveness recovery / stale-decision evidence (zero fabricated scores)
+//   4. Tenant-scoped supabase_realtime subscription plan
+// Preserves approved Companion artwork/UI unchanged; never conflates storage, recovery, or use.
+
+export interface ContinuityReadinessPayload {
+  schema: "neuralsynch.continuity-readiness.v1";
+  readiness_status:
+    | "sufficient"
+    | "preservation_required"
+    | "blocked_by_governance"
+    | "origin_unverified";
+  ready_for_start_fresh: boolean;
+  preservation_needed: boolean;
+  client_id: string;
+  project_key: string;
+  destination_project_key?: string;
+  cross_project_transition?: boolean;
+  origin?: {
+    provider_name?: string;
+    oauth_client_id?: string;
+    conversation_key?: string;
+    working_session_id?: string | null;
+    session_number?: number | null;
+    origin_verified?: boolean;
+    origin_exclusive?: boolean;
+  };
+  working_state?: {
+    version?: number;
+    sha256?: string;
+    status?: string;
+    last_checkpoint_at?: string | null;
+    pending_bank?: string | null;
+    authority_conflicts?: number;
+    missing_required_assignments?: number;
+    governance_consultation_current?: boolean;
+  };
+  assignments_audit?: {
+    active_count?: number;
+    blocked_count?: number;
+    updated_after_checkpoint_count?: number;
+  };
+  governance_gate?: {
+    open_high_severity_obligations?: number;
+  };
+  missing_delta?: Array<{ kind: string; count?: number; action?: string }>;
+  cross_host_origins?: Array<{
+    provider_name: string;
+    oauth_client_id: string;
+    conversation_key: string;
+    attached_at: string;
+    is_current_origin?: boolean;
+  }>;
+  recent_transitions?: Array<{
+    transition_id: string;
+    status: string;
+    transition_mode: string;
+    source_provider: string;
+    destination_provider: string | null;
+    source_checkpoint_version: number;
+    model_recovery_verified: boolean;
+    created_at: string;
+    recovered_at: string | null;
+  }>;
+  checked_at?: string;
+}
+
+export interface ContinuityRealtimeSpec {
+  channel: string;
+  schema: "public";
+  tables: readonly [
+    "ns_continuity_transitions",
+    "ns_continuity_compaction_events",
+  ];
+  filter: string;
+  events: readonly ["INSERT", "UPDATE"];
+}
+
+export interface CompanionContinuityProjection {
+  schema: "neuralsynch.companion-continuity-projection.v1";
+  durable_source: "server_realtime_tables";
+  start_fresh_state:
+    | "ready"
+    | "preserve_missing_first"
+    | "blocked_governance"
+    | "unbound_origin";
+  start_fresh_button_enabled: boolean;
+  automatic_mode_enabled: false;
+  label: string;
+  detail: string;
+  missing_delta_count: number;
+  active_hosts: Array<{
+    provider_name: string;
+    conversation_key: string;
+    attached_at: string;
+    is_current_origin: boolean;
+  }>;
+  epistemic_stages: {
+    authenticated_origin: boolean;
+    storage_sufficient: boolean;
+    model_recovery_verified: boolean;
+    demonstrated_use_verified: false;
+  };
+  effectiveness_evidence: Array<{
+    id: string;
+    conversation: string;
+    at: number;
+    kind: "recovery";
+    outcome: "passed" | "observed";
+    source: "verified-receipt";
+    subject: string;
+    factor: "rework" | "stale-decision";
+    provenance: "current-review";
+    receiptId: string;
+  }>;
+  realtime_subscription: ContinuityRealtimeSpec;
+}
+
+export function buildContinuityRealtimePlan(
+  clientId: string | undefined,
+  projectKey: string | undefined,
+): ContinuityRealtimeSpec {
+  const safeClient = String(clientId ?? "").replace(/[^a-zA-Z0-9._-]/g, "");
+  const safeProject = String(projectKey ?? "").replace(/[^a-zA-Z0-9._-]/g, "");
+  return {
+    channel: `ns-continuity:${safeClient}:${safeProject}`,
+    schema: "public",
+    tables: ["ns_continuity_transitions", "ns_continuity_compaction_events"],
+    filter: `client_id=eq.${safeClient}`,
+    events: ["INSERT", "UPDATE"],
+  };
+}
+
+export function projectContinuityReadinessToCompanion(
+  readiness: ContinuityReadinessPayload,
+): CompanionContinuityProjection {
+  const status = readiness.readiness_status;
+  const deltaCount = (readiness.missing_delta ?? []).length;
+  const openGov = readiness.governance_gate?.open_high_severity_obligations ?? 0;
+
+  let startFreshState: CompanionContinuityProjection["start_fresh_state"];
+  let label: string;
+  let detail: string;
+  let buttonEnabled = false;
+
+  if (status === "origin_unverified") {
+    startFreshState = "unbound_origin";
+    label = "Origin Unbound";
+    detail = "Establish canonical conversation binding via continuity_checkpoint before Start Fresh.";
+  } else if (status === "blocked_by_governance") {
+    startFreshState = "blocked_governance";
+    label = "Governance Hold";
+    detail = `${openGov} high-severity Governance obligation(s) must be substantively verified before Start Fresh.`;
+  } else if (status === "preservation_required") {
+    startFreshState = "preserve_missing_first";
+    label = "Preserve Missing Delta";
+    detail = `${deltaCount} missing consequential item(s) detected; Start Fresh will preserve only missing state and verify before transition.`;
+    buttonEnabled = true;
+  } else {
+    startFreshState = "ready";
+    label = "Start Fresh Ready";
+    detail = `Working state v${readiness.working_state?.version ?? 0} verified sufficient; zero redundant preservation required.`;
+    buttonEnabled = true;
+  }
+
+  const recentRecovered = (readiness.recent_transitions ?? []).filter(
+    (t) => t.status === "recovered" && t.model_recovery_verified,
+  );
+  const currentConv = readiness.origin?.conversation_key ?? readiness.project_key;
+
+  const effectivenessEvidence: CompanionContinuityProjection["effectiveness_evidence"] =
+    recentRecovered.slice(0, 5).map((t) => ({
+      id: `cont:recover:${t.transition_id.slice(0, 16)}`,
+      conversation: currentConv,
+      at: Date.parse(t.recovered_at ?? t.created_at) || Date.now(),
+      kind: "recovery",
+      outcome: "passed",
+      source: "verified-receipt",
+      subject: `start-fresh:v${t.source_checkpoint_version}`,
+      factor: "rework",
+      provenance: "current-review",
+      receiptId: t.transition_id,
+    }));
+
+  return {
+    schema: "neuralsynch.companion-continuity-projection.v1",
+    durable_source: "server_realtime_tables",
+    start_fresh_state: startFreshState,
+    start_fresh_button_enabled: buttonEnabled,
+    automatic_mode_enabled: false,
+    label,
+    detail,
+    missing_delta_count: deltaCount,
+    active_hosts: (readiness.cross_host_origins ?? []).map((h) => ({
+      provider_name: h.provider_name,
+      conversation_key: h.conversation_key,
+      attached_at: h.attached_at,
+      is_current_origin: Boolean(h.is_current_origin),
+    })),
+    epistemic_stages: {
+      authenticated_origin: Boolean(readiness.origin?.origin_verified),
+      storage_sufficient: status === "sufficient",
+      model_recovery_verified: recentRecovered.length > 0,
+      demonstrated_use_verified: false,
+    },
+    effectiveness_evidence: effectivenessEvidence,
+    realtime_subscription: buildContinuityRealtimePlan(
+      readiness.client_id,
+      readiness.project_key,
+    ),
+  };
+}
