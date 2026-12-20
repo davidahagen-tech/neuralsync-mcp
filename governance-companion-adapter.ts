@@ -1,10 +1,9 @@
-// NeuralSynch Companion, AI Effectiveness & CIE Governance Projection Adapter (v1.1)
+// NeuralSynch Companion, AI Effectiveness & CIE Governance Projection Adapter (v1.1.2)
 // Bridges server-held durable ns_governance_status_v1 / supabase_realtime state into:
 //   1. Companion per-host live rows (Antigravity, Codex, ChatGPT, Claude — data-driven, no whitelists)
-//   2. Companion Governance Gauge Conduct shape (matching paired751/governance.ts)
-//   3. Deduplicated AI Effectiveness Evidence feed (matching app/src/lib/cognition/effectiveness.ts & outcomeFactors.ts)
-//   4. Tenant-scoped Supabase Realtime subscription plan (zero localStorage loss)
-//   5. Scoped CIE qualified correction signals (strictly verified_resolved + verified_by_record_id only)
+//   2. Companion Governance Gauge Conduct shape (matching lifecycle809/app/src/lib/cognition/governance.ts)
+//   3. Deduplicated AI Effectiveness Evidence feed (per-intervention originating conversation attribution)
+//   4. Scoped CIE qualified correction signals (strictly verified_resolved with verified_at; learning_credit='none')
 // Zero duplicate Effectiveness engine, zero duplicate CIE engine, zero fabricated scores.
 
 export interface GovernanceBindingRow {
@@ -80,6 +79,7 @@ export interface GovernanceStatusPayload {
   };
 }
 
+// Mirrors lifecycle809/app/src/lib/cognition/governance.ts Conduct type
 export interface CompanionConductProjection {
   level: "green" | "amber" | "unknown";
   label: string;
@@ -90,12 +90,14 @@ export interface CompanionConductProjection {
   corrected: boolean;
 }
 
+// Mirrors app/src/lib/cognition/outcomeFactors.ts Factor type verbatim
 export type EffectivenessFactor =
   | "stale-decision"
   | "contradiction"
   | "instruction"
   | "rework";
 
+// Mirrors app/src/lib/cognition/effectiveness.ts EffectivenessEvidence type verbatim
 export interface CompanionEffectivenessEvidence {
   id: string;
   conversation: string;
@@ -165,8 +167,11 @@ export interface CompanionHostRow {
 export interface CieQualifiedSignal {
   intervention_id: string;
   deviation_class: string;
-  verified_by_record_id: string;
+  verified_by_record_id: string | null;
+  verification_basis: "preserved_record" | "server_authenticated_state";
   verified_at: string;
+  conversation_key: string | null;
+  provider_name: string | null;
   governing_record_ids: string[];
   learning_credit: "none";
 }
@@ -265,17 +270,34 @@ export function projectGovernanceStatusToCompanion(
     };
   }
 
+  // Build exact per-intervention conversation attribution map from durable recent_trace
+  // (NEVER collapse multi-AI observations onto hostRows[0]!)
+  const convByIntervention = new Map<string, string>();
+  for (const tr of status.recent_trace ?? []) {
+    const trConv = typeof tr.attribution?.conversation_key === "string"
+      ? tr.attribution.conversation_key
+      : null;
+    if (tr.intervention_id && trConv) {
+      convByIntervention.set(tr.intervention_id, trConv);
+    }
+  }
+
+  // Deduplicated AI Effectiveness Evidence (1 incident_key -> at most 1 evidence item, dismissed excluded)
   const seenIncidents = new Set<string>();
-  const primaryConv = hostRows[0]?.conversation_key ?? status.project_key;
+  const fallbackConv = hostRows.length === 1
+    ? hostRows[0].conversation_key
+    : status.project_key;
   const effectivenessEvidence: CompanionEffectivenessEvidence[] = [];
   for (const obs of status.ai_effectiveness_feed?.observations ?? []) {
     if (obs.outcome === "dismissed") continue;
     const dedupKey = `${obs.incident_key}:${obs.factor}`;
     if (seenIncidents.has(dedupKey)) continue;
     seenIncidents.add(dedupKey);
+    const obsConv = (obs.intervention_id && convByIntervention.get(obs.intervention_id)) ||
+      fallbackConv;
     effectivenessEvidence.push({
       id: `gov:${obs.incident_key.slice(0, 16)}:${obs.factor}`,
-      conversation: primaryConv,
+      conversation: obsConv,
       at: Date.parse(obs.updated_at) || Date.now(),
       kind: "requirement",
       outcome: obs.outcome === "corrected" || obs.outcome === "passed"
@@ -291,18 +313,27 @@ export function projectGovernanceStatusToCompanion(
     });
   }
 
+  // CIE Qualified Signals: strictly verified_resolved with verified_at (both preserved-record
+  // and server-authenticated consultation_readback verifications; acknowledged_unverified excluded!)
   const cieQualifiedSignals: CieQualifiedSignal[] = [];
   for (const tr of status.recent_trace ?? []) {
-    if (
-      tr.obligation_status === "verified_resolved" &&
-      tr.verified_by_record_id &&
-      tr.verified_at
-    ) {
+    if (tr.obligation_status === "verified_resolved" && tr.verified_at) {
+      const trConv = typeof tr.attribution?.conversation_key === "string"
+        ? tr.attribution.conversation_key
+        : null;
+      const trProv = typeof tr.attribution?.provider_name === "string"
+        ? tr.attribution.provider_name
+        : null;
       cieQualifiedSignals.push({
         intervention_id: tr.intervention_id,
         deviation_class: tr.deviation_class,
-        verified_by_record_id: tr.verified_by_record_id,
+        verified_by_record_id: tr.verified_by_record_id ?? null,
+        verification_basis: tr.verified_by_record_id
+          ? "preserved_record"
+          : "server_authenticated_state",
         verified_at: tr.verified_at,
+        conversation_key: trConv,
+        provider_name: trProv,
         governing_record_ids: tr.governing_record_ids ?? [],
         learning_credit: "none",
       });
