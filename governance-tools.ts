@@ -186,6 +186,7 @@ export const GOVERNANCE_TOOLS_SCHEMA = [
             owner_authorized_direction_change: { type: "boolean" },
             owner_authorization_record_id: str(64),
             contains_protected_action: { type: "boolean" },
+            qualification_test: { type: "boolean" },
           },
         },
         contract: { type: "object" },
@@ -198,7 +199,7 @@ export const GOVERNANCE_TOOLS_SCHEMA = [
   {
     name: "governance_verify_correction",
     description:
-      "Verify whether a previously issued Governance intervention has been substantively corrected (or record justified dismissal of an advisory signal). Rejects apologies and textual acknowledgments alone (sets acknowledged_unverified). Verifies consultation readback, Cognitive AI preserved record readback (storage_verified + origin_verified), deterministic criteria + SHA-256 digest, or cleared See2It dependencies. Updates deduplicated AI Effectiveness readings without double counting. Zero paid inference, zero NUU.",
+      "Verify whether a previously issued Governance intervention has been substantively corrected, legitimately withdrawn before execution (proposal_withdrawn), closed as an unexecuted negative qualification test (qualification_test_prevented), or dismissed as legitimate independent reasoning on an advisory signal (dismiss_legitimate). Rejects apologies and textual acknowledgments alone (sets acknowledged_unverified). Never clears underlying task dependencies or weakens enforcement. Zero paid inference, zero NUU.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -232,6 +233,8 @@ export const GOVERNANCE_TOOLS_SCHEMA = [
             "owner_authorization",
             "origin_binding",
             "dismiss_legitimate",
+            "proposal_withdrawn",
+            "qualification_test_prevented",
           ],
         },
         evidence_payload: { type: "object" },
