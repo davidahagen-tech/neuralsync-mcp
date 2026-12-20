@@ -1,7 +1,7 @@
 // Isolated Deno test suite for Bidirectional Cognitive AI MCP integration
 // Includes: schema validation, auth/tenant isolation, deterministic synthesis,
 // bidirectional preserve + readback verification, idempotency/secret/error gates,
-// and machine-checked SQL <-> MCP RPC contract parity (preventing PGRST202 drift).
+// automatic task-aware delivery, and machine-checked SQL <-> MCP RPC contract parity.
 
 import nodeAssert from "node:assert/strict";
 
@@ -40,6 +40,10 @@ import {
   type CognitiveContextRaw,
   synthesizeCognitiveGuidance,
 } from "../cognitive-synthesis.ts";
+import {
+  callContinuity,
+  CONTINUITY_INSTRUCTIONS,
+} from "../continuity-tools.ts";
 
 const principal: MCPPrincipal = {
   userId: "c690d5a1-aab6-44d1-a8cc-04bc50fdd4cc",
@@ -222,22 +226,14 @@ Deno.test("deterministic synthesis separates governing, alerts, experiential, an
   assertEquals(syn.epistemic_status.provider_calls, 0);
   assertEquals(syn.epistemic_status.nuu, 0);
 
-  // 2 Canons + 1 resolved governing authority + 1 active blocker
   assertEquals(syn.governing_constraints.length, 4);
   assert(syn.governing_constraints.every((g) => g.authority_effect === "enforced_or_governing"));
-
-  // 1 supersession + 1 contradiction
   assertEquals(syn.risk_alerts.length, 2);
-
-  // 1 ratified practice with authority_effect: none
   assertEquals(syn.applicable_practices.length, 1);
   assertEquals(syn.applicable_practices[0].authority_effect, "none");
-
-  // 1 graph association with authority_effect: none
   assertEquals(syn.cross_record_connections.length, 1);
   assertEquals(syn.cross_record_connections[0].hop, 1);
   assertEquals(syn.cross_record_connections[0].authority_effect, "none");
-
   assertEquals(syn.provenance_handle.context_digest, raw.context_digest);
   assertEquals(syn.provenance_handle.retrieved_record_ids, ["66b91a9f-19c6-402e-bae6-58dc193c40df"]);
 });
@@ -309,6 +305,7 @@ Deno.test("cognitive_preserve enforces secret rejection, retries 5xx once, and v
         schema: "neuralsynch.cognitive-verify.v1",
         status: "storage_verified",
         storage_verified: true,
+        origin_verified: true,
         record_id: recId,
         content_hash: contentHash,
         outbound_relations: [{ relation_id: "r1" }],
@@ -318,7 +315,6 @@ Deno.test("cognitive_preserve enforces secret rejection, retries 5xx once, and v
     return new Response("unexpected", { status: 404 });
   };
 
-  // Secret rejection before any network call
   const secretArgs = bindToolArguments("cognitive_preserve", {
     conversation_key: "a619e506-1090-4904-86de-37cb317e6e06",
     request_id: reqId,
@@ -333,7 +329,6 @@ Deno.test("cognitive_preserve enforces secret rejection, retries 5xx once, and v
   );
   assertEquals(calls.length, 0);
 
-  // Valid preserve -> transient 503 -> idempotent retry -> mandatory verify readback
   const goodArgs = bindToolArguments("cognitive_preserve", {
     conversation_key: "a619e506-1090-4904-86de-37cb317e6e06",
     request_id: reqId,
@@ -349,9 +344,10 @@ Deno.test("cognitive_preserve enforces secret rejection, retries 5xx once, and v
   const res = await callCognitive("cognitive_preserve", goodArgs, fetcher);
   assertEquals(res.isError, false);
   assertEquals(preserveAttempts, 2);
-  assertEquals(calls.length, 3); // 2 preserve attempts + 1 verify readback
+  assertEquals(calls.length, 3);
   const out = JSON.parse(res.content[0].text);
   assertEquals(out.verification.storage_verified, true);
+  assertEquals(out.verification.origin_verified, true);
   assertEquals(out.verification.outbound_relation_count, 1);
   assertEquals(out.authority_state, "supporting");
   assertEquals(out.learning_credit, "none");
@@ -412,6 +408,74 @@ Deno.test("cognitive_verify returns storage_verified on hit and isError=true on 
   const missRes = await callCognitive("cognitive_verify", okArgs, missFetcher);
   assertEquals(missRes.isError, true);
   assertEquals(JSON.parse(missRes.content[0].text).storage_verified, false);
+});
+
+Deno.test("automatic task-aware delivery: cognitive_context hook mode & continuity_resume topic mode", async () => {
+  assert(
+    CONTINUITY_INSTRUCTIONS.length < 3500,
+    `CONTINUITY_INSTRUCTIONS exceeded 3500-char test budget (${CONTINUITY_INSTRUCTIONS.length})`,
+  );
+  assert(CONTINUITY_INSTRUCTIONS.includes("cognitive_context"));
+  assert(CONTINUITY_INSTRUCTIONS.includes("cognitive_preserve"));
+
+  const hookCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const hookFetcher: typeof fetch = async (input, init) => {
+    hookCalls.push({ url: String(input), body: JSON.parse(String(init?.body ?? "{}")) });
+    return Response.json({
+      ...makeRawContext(),
+      schema: "neuralsynch.cognitive-brief.v1",
+      status: "ready",
+      query_source: "explicit_topic",
+      text: "NeuralSynch Cognitive Brief [persistent-memory]\nALERTS: 1 supersession(s), 1 contradiction(s)",
+    });
+  };
+  const hookArgs = bindToolArguments("cognitive_context", {
+    query: "Core capacity",
+    host_mapping: "/Users/davidhagen/Documents/Claude",
+    hook_event: "UserPromptSubmit",
+  }, principal);
+  const hookRes = await callCognitive("cognitive_context", hookArgs, hookFetcher);
+  assertEquals(hookCalls.length, 1);
+  assert(hookCalls[0].url.endsWith("/rest/v1/rpc/ns_cognitive_brief_v1"));
+  assertEquals(
+    Object.keys(hookCalls[0].body).sort(),
+    [...COGNITIVE_RPC_CONTRACTS.ns_cognitive_brief_v1].sort(),
+  );
+  const hookParsed = JSON.parse(hookRes.content[0].text);
+  assertEquals(hookParsed.hookSpecificOutput.hookEventName, "UserPromptSubmit");
+  assert(hookParsed.hookSpecificOutput.additionalContext.includes("ALERTS:"));
+
+  const topicCalls: string[] = [];
+  const topicFetcher: typeof fetch = async (input) => {
+    topicCalls.push(String(input));
+    return Response.json({
+      ...makeRawContext(),
+      schema: "neuralsynch.cognitive-brief.v1",
+      status: "ready",
+      query_source: "explicit_topic",
+      text: "Brief text",
+    });
+  };
+  const topicArgs = bindToolArguments("continuity_resume", {
+    project_key: "persistent-memory",
+    topic: "Core monthly capacity",
+  }, principal);
+  const topicRes = await callContinuity("continuity_resume", topicArgs, topicFetcher);
+  assertEquals(topicCalls.length, 1);
+  assert(topicCalls[0].endsWith("/rest/v1/rpc/ns_cognitive_brief_v1"));
+  const topicOut = JSON.parse(topicRes.content[0].text);
+  assertEquals(topicOut.synthesis.schema, "neuralsynch.cognitive-synthesis.v1");
+
+  const legacyCalls: string[] = [];
+  const legacyFetcher: typeof fetch = async (input) => {
+    legacyCalls.push(String(input));
+    return Response.json({ status: "ready", text: "Continue alpha", read_only: true });
+  };
+  const legacyArgs = bindToolArguments("continuity_resume", { project_key: "alpha" }, principal);
+  const legacyRes = await callContinuity("continuity_resume", legacyArgs, legacyFetcher);
+  assertEquals(legacyCalls.length, 1);
+  assert(legacyCalls[0].endsWith("/rest/v1/rpc/ns_resume_brief_v1"));
+  assertEquals(JSON.parse(legacyRes.content[0].text).text, "Continue alpha");
 });
 
 Deno.test("machine-checked SQL <-> MCP RPC contract parity (guards against PGRST202 drift)", async () => {
