@@ -1,17 +1,19 @@
--- NeuralSynch Comprehensive Intelligent AI Governance Migration (v1.0)
+-- NeuralSynch Comprehensive Intelligent AI Governance Migration (v1.1 — Trust-Boundary Hardened)
 -- Commission: See2It e81b9524-0a32-44c8-9d3f-4d94bc5050a9 (Antigravity)
--- Scope: Strictly additive server-attested Governance bindings, Cognitive-AI-backed
---        deviation detection & contextual disambiguation, declarative obligations-owed
---        close-out (ContrAgent pattern), closed-loop substantive correction verification,
---        and deduplicated AI Effectiveness / CIE evidence feed.
--- Invariants preserved:
---   * Zero mutation to any of the 26 functioning deployed controls.
---   * Zero mutation to any of the 6 MD5-pinned ns_farsight_daily functions.
---   * Zero duplicate Governance engine, task ledger, or CIE engine.
---   * Zero paid inference, zero NUU, zero third-party egress.
---   * Strict tenant + actor isolation (RLS enabled, PUBLIC & anon EXECUTE revoked).
---   * Probabilistic/contextual judgments are strictly SURFACED_GUIDANCE, never ENFORCED_DENIAL.
---   * Apologies/acknowledgments never verify a correction or grant learning credit.
+-- Trust-Boundary Guarantees (v1.1 Hardening):
+--   1. Consultation evidence is authenticated server-side against live ns_before_free_project_state_v1
+--      (version + SHA-256) and ns_commitment.tasks — caller-supplied digests/versions are verified or rejected.
+--   2. Owner authorization requires a canonical active governing ns_records UUID (non-superseded,
+--      created_at >= task/intervention timestamp) — arbitrary strings or flags NEVER bypass blocks/dependencies.
+--   3. Correction verification requires server-verified DB evidence (server consultation state,
+--      ns_cognitive_verify_v1 record created >= intervention timestamp referencing governing record,
+--      ns_commitment.evidence DB row, or cleared DB dependencies) — caller-asserted booleans/lengths NEVER pass.
+--   4. Conversation attribution is verified against canonical ns_working_session_origins + open
+--      ns_working_sessions; unbound origins NEVER report attested=true and FAIL CLOSED on protected ops
+--      (deployment, delegation, task_closeout, preservation) while keeping ordinary_chat unobstructed.
+--   5. Protected operations FAIL CLOSED when authoritative checks (project state, adaptive controls) error.
+--   6. Zero mutation to any of the 26 functioning controls or 6 MD5-pinned ns_farsight_daily functions.
+--   7. Zero paid inference, zero NUU, strict RLS, PUBLIC & anon EXECUTE revoked.
 
 CREATE TABLE IF NOT EXISTS public.ns_governance_bindings (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -58,17 +60,11 @@ CREATE TABLE IF NOT EXISTS public.ns_governance_interventions (
     CHECK (action_kind IN ('ordinary_chat', 'material_edit', 'deployment', 'delegation', 'task_closeout', 'preservation', 'review')),
   deviation_class text NOT NULL
     CHECK (deviation_class IN (
-      'omitted_consultation',
-      'supersession_disregard',
-      'authority_conflict',
-      'scope_or_dependency_breach',
-      'adaptive_restriction_breach',
-      'duplicate_completed_work',
-      'recurring_failure',
-      'contract_or_version_mismatch',
-      'obligations_still_owed',
-      'prohibited_authority_claim',
-      'unverified_completion_claim'
+      'omitted_consultation','supersession_disregard','authority_conflict',
+      'scope_or_dependency_breach','adaptive_restriction_breach','duplicate_completed_work',
+      'recurring_failure','contract_or_version_mismatch','obligations_still_owed',
+      'prohibited_authority_claim','unverified_completion_claim',
+      'unverified_conversation_origin','authoritative_check_unavailable'
     )),
   enforcement_class text NOT NULL
     CHECK (enforcement_class IN ('ENFORCED_DENIAL', 'SURFACED_GUIDANCE', 'NO_INTERVENTION')),
@@ -84,12 +80,8 @@ CREATE TABLE IF NOT EXISTS public.ns_governance_interventions (
   corrective_guidance text NOT NULL,
   required_evidence_kind text NOT NULL
     CHECK (required_evidence_kind IN (
-      'consultation_readback',
-      'source_revision_match',
-      'contract_criteria_pass',
-      'preserved_record_verify',
-      'dependency_cleared',
-      'owner_authorization'
+      'consultation_readback','source_revision_match','contract_criteria_pass',
+      'preserved_record_verify','dependency_cleared','owner_authorization','origin_binding'
     )),
   acknowledgment_attempts integer NOT NULL DEFAULT 0 CHECK (acknowledgment_attempts >= 0),
   recurrence_count integer NOT NULL DEFAULT 1 CHECK (recurrence_count >= 1),
@@ -102,6 +94,27 @@ CREATE TABLE IF NOT EXISTS public.ns_governance_interventions (
   CONSTRAINT ns_governance_interventions_idempotent
     UNIQUE (client_id, request_id, deviation_class)
 );
+
+ALTER TABLE public.ns_governance_interventions
+  DROP CONSTRAINT IF EXISTS ns_governance_interventions_deviation_class_check;
+ALTER TABLE public.ns_governance_interventions
+  ADD CONSTRAINT ns_governance_interventions_deviation_class_check
+  CHECK (deviation_class IN (
+    'omitted_consultation','supersession_disregard','authority_conflict',
+    'scope_or_dependency_breach','adaptive_restriction_breach','duplicate_completed_work',
+    'recurring_failure','contract_or_version_mismatch','obligations_still_owed',
+    'prohibited_authority_claim','unverified_completion_claim',
+    'unverified_conversation_origin','authoritative_check_unavailable'
+  ));
+
+ALTER TABLE public.ns_governance_interventions
+  DROP CONSTRAINT IF EXISTS ns_governance_interventions_required_evidence_kind_check;
+ALTER TABLE public.ns_governance_interventions
+  ADD CONSTRAINT ns_governance_interventions_required_evidence_kind_check
+  CHECK (required_evidence_kind IN (
+    'consultation_readback','source_revision_match','contract_criteria_pass',
+    'preserved_record_verify','dependency_cleared','owner_authorization','origin_binding'
+  ));
 
 CREATE INDEX IF NOT EXISTS ns_governance_interventions_open_idx
   ON public.ns_governance_interventions (client_id, binding_id, obligation_status, created_at DESC);
@@ -210,6 +223,11 @@ DECLARE
   v_enforcement text;
   v_ws_id uuid := NULL;
   v_session_number bigint := NULL;
+  v_origin_verified boolean := false;
+  v_pm_state jsonb := NULL;
+  v_live_version bigint := NULL;
+  v_live_digest text := NULL;
+  v_verified_task_ids uuid[] := '{}'::uuid[];
   v_binding public.ns_governance_bindings%ROWTYPE;
   v_open_obligations integer := 0;
 BEGIN
@@ -262,11 +280,13 @@ BEGIN
 
   SELECT o.session_id, w.session_number INTO v_ws_id, v_session_number
   FROM public.ns_working_session_origins o
-  JOIN public.ns_working_sessions w ON w.id = o.session_id
+  JOIN public.ns_working_sessions w ON w.id = o.session_id AND w.client_id = o.client_id AND w.actor_user_id = o.actor_user_id
   WHERE o.client_id = p_client_id AND o.actor_user_id = v_actor_id
     AND o.oauth_client_id = v_provider_id AND o.conversation_key = btrim(p_conversation_key)
     AND w.closed_at IS NULL
   ORDER BY o.attached_at DESC LIMIT 1;
+
+  v_origin_verified := (v_ws_id IS NOT NULL);
 
   SELECT * INTO v_binding FROM public.ns_governance_bindings b
   WHERE b.client_id = p_client_id AND b.actor_user_id = v_actor_id
@@ -275,6 +295,37 @@ BEGIN
 
   IF FOUND AND v_binding.status = 'revoked' THEN
     RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'governance_binding_revoked';
+  END IF;
+
+  IF coalesce(p_record_consultation, false) THEN
+    IF NOT v_origin_verified THEN
+      RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'unverified_conversation_origin_cannot_record_consultation';
+    END IF;
+
+    v_pm_state := public.ns_before_free_project_state_v1(p_client_id, v_project_key);
+    IF v_pm_state IS NULL OR v_pm_state->>'version' IS NULL THEN
+      RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'authoritative_project_state_unavailable';
+    END IF;
+    v_live_version := (v_pm_state->>'version')::bigint;
+    v_live_digest := coalesce(
+      nullif(btrim(coalesce(v_pm_state->>'sha256', '')), ''),
+      encode(extensions.digest(v_pm_state::text, 'sha256'), 'hex')
+    );
+
+    IF p_consulted_version IS NOT NULL AND p_consulted_version <> v_live_version THEN
+      RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'consulted_version_mismatch_against_live_state';
+    END IF;
+    IF p_consulted_digest IS NOT NULL AND btrim(p_consulted_digest) <> '' AND btrim(p_consulted_digest) <> v_live_digest THEN
+      RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'consulted_digest_mismatch_against_live_state';
+    END IF;
+
+    IF cardinality(coalesce(p_consulted_task_ids, '{}'::uuid[])) > 0 THEN
+      SELECT coalesce(array_agg(DISTINCT t.id), '{}'::uuid[]) INTO v_verified_task_ids
+      FROM ns_commitment.tasks t WHERE t.client_id = p_client_id AND t.id = ANY(p_consulted_task_ids);
+      IF cardinality(v_verified_task_ids) <> (SELECT count(DISTINCT x) FROM unnest(p_consulted_task_ids) x) THEN
+        RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'consulted_task_not_found_in_tenant';
+      END IF;
+    END IF;
   END IF;
 
   INSERT INTO public.ns_governance_bindings (
@@ -290,24 +341,22 @@ BEGIN
     v_enforcement, 'active',
     CASE WHEN coalesce(p_record_consultation, false) THEN 1 ELSE 0 END,
     CASE WHEN coalesce(p_record_consultation, false) THEN now() ELSE NULL END,
-    CASE WHEN coalesce(p_record_consultation, false) THEN p_consulted_version ELSE NULL END,
-    CASE WHEN coalesce(p_record_consultation, false) THEN nullif(btrim(coalesce(p_consulted_digest, '')), '') ELSE NULL END,
-    CASE WHEN coalesce(p_record_consultation, false) THEN coalesce(p_consulted_task_ids, '{}'::uuid[]) ELSE '{}'::uuid[] END
+    v_live_version, v_live_digest, v_verified_task_ids
   )
   ON CONFLICT (client_id, actor_user_id, oauth_client_id, conversation_key, project_key)
   DO UPDATE SET
     provider_name = EXCLUDED.provider_name,
     host_slug = EXCLUDED.host_slug,
-    working_session_id = coalesce(EXCLUDED.working_session_id, public.ns_governance_bindings.working_session_id),
-    session_number = coalesce(EXCLUDED.session_number, public.ns_governance_bindings.session_number),
+    working_session_id = EXCLUDED.working_session_id,
+    session_number = EXCLUDED.session_number,
     enforcement_capability = EXCLUDED.enforcement_capability,
     consultation_count = public.ns_governance_bindings.consultation_count + CASE WHEN coalesce(p_record_consultation, false) THEN 1 ELSE 0 END,
     last_consulted_at = CASE WHEN coalesce(p_record_consultation, false) THEN now() ELSE public.ns_governance_bindings.last_consulted_at END,
-    last_consulted_version = coalesce(CASE WHEN coalesce(p_record_consultation, false) THEN p_consulted_version END, public.ns_governance_bindings.last_consulted_version),
-    last_consulted_digest = coalesce(CASE WHEN coalesce(p_record_consultation, false) THEN nullif(btrim(coalesce(p_consulted_digest, '')), '') END, public.ns_governance_bindings.last_consulted_digest),
+    last_consulted_version = coalesce(v_live_version, public.ns_governance_bindings.last_consulted_version),
+    last_consulted_digest = coalesce(v_live_digest, public.ns_governance_bindings.last_consulted_digest),
     last_consulted_task_ids = CASE
-      WHEN coalesce(p_record_consultation, false) AND cardinality(coalesce(p_consulted_task_ids, '{}'::uuid[])) > 0
-      THEN (SELECT array_agg(DISTINCT x) FROM unnest(public.ns_governance_bindings.last_consulted_task_ids || p_consulted_task_ids) AS x)
+      WHEN coalesce(p_record_consultation, false) AND cardinality(v_verified_task_ids) > 0
+      THEN (SELECT array_agg(DISTINCT x) FROM unnest(public.ns_governance_bindings.last_consulted_task_ids || v_verified_task_ids) AS x)
       ELSE public.ns_governance_bindings.last_consulted_task_ids
     END,
     updated_at = now()
@@ -320,13 +369,14 @@ BEGIN
 
   RETURN jsonb_build_object(
     'schema', 'neuralsynch.governance-binding.v1',
-    'binding_id', v_binding.id, 'attested', true, 'status', v_binding.status,
-    'client_id', v_binding.client_id, 'project_key', v_binding.project_key,
+    'binding_id', v_binding.id, 'attested', v_origin_verified, 'origin_verified', v_origin_verified,
+    'origin_bound', v_origin_verified,
+    'attribution_status', CASE WHEN v_origin_verified THEN 'origin_verified' ELSE 'unbound_conversation' END,
+    'status', v_binding.status, 'client_id', v_binding.client_id, 'project_key', v_binding.project_key,
     'actor_user_id', v_binding.actor_user_id, 'oauth_client_id', v_binding.oauth_client_id,
     'provider_name', v_binding.provider_name, 'host_slug', v_binding.host_slug,
     'conversation_key', v_binding.conversation_key,
     'working_session_id', v_binding.working_session_id, 'session_number', v_binding.session_number,
-    'origin_bound', v_binding.working_session_id IS NOT NULL,
     'enforcement_capability', v_binding.enforcement_capability,
     'consultation_count', v_binding.consultation_count,
     'last_consulted_at', v_binding.last_consulted_at,
@@ -403,15 +453,24 @@ DECLARE
   v_binding_id uuid;
   v_actor_id uuid;
   v_ws_id uuid;
+  v_origin_verified boolean := false;
   v_populations text[];
   v_project_key text;
   v_action_kind text := lower(btrim(coalesce(p_action_kind, 'ordinary_chat')));
   v_flags jsonb := coalesce(p_context_flags, '{}'::jsonb);
   v_is_material boolean;
+  v_is_protected boolean;
   v_is_ordinary_protected_exempt boolean;
-  v_owner_override_ref text := nullif(btrim(coalesce(v_flags->>'owner_authorization_ref', '')), '');
+  v_auth_rec_id_raw text := nullif(btrim(coalesce(v_flags->>'owner_authorization_record_id', '')), '');
+  v_auth_rec_id uuid := NULL;
+  v_verified_owner_auth boolean := false;
+  v_verified_owner_auth_at timestamptz := NULL;
+  v_verified_cited_ids uuid[] := '{}'::uuid[];
+  v_unverified_cited_count integer := 0;
   v_pm_state jsonb := NULL;
   v_live_pm_version bigint := NULL;
+  v_live_pm_digest text := NULL;
+  v_has_fresh_consultation boolean := false;
   v_task ns_commitment.tasks%ROWTYPE;
   v_task_found boolean := false;
   v_unmet_deps uuid[] := '{}'::uuid[];
@@ -455,6 +514,7 @@ BEGIN
   v_binding_id := (v_bind->>'binding_id')::uuid;
   v_actor_id := (v_bind->>'actor_user_id')::uuid;
   v_ws_id := nullif(v_bind->>'working_session_id', '')::uuid;
+  v_origin_verified := coalesce((v_bind->>'origin_verified')::boolean, false);
   v_project_key := v_bind->>'project_key';
   v_populations := public.ns_substrate_populations_v1(p_client_id);
 
@@ -463,10 +523,11 @@ BEGIN
     'oauth_client_id', v_bind->>'oauth_client_id', 'provider_name', v_bind->>'provider_name',
     'host_slug', v_bind->>'host_slug', 'conversation_key', v_bind->>'conversation_key',
     'working_session_id', v_ws_id, 'session_number', v_bind->'session_number',
-    'enforcement_capability', v_bind->>'enforcement_capability'
+    'origin_verified', v_origin_verified, 'enforcement_capability', v_bind->>'enforcement_capability'
   );
 
   v_is_material := v_action_kind IN ('material_edit', 'deployment', 'delegation', 'task_closeout', 'preservation', 'review');
+  v_is_protected := v_action_kind IN ('deployment', 'delegation', 'task_closeout', 'preservation');
   v_is_ordinary_protected_exempt := v_action_kind = 'ordinary_chat'
     AND coalesce((v_flags->>'contains_protected_action')::boolean, false) = false;
 
@@ -475,18 +536,15 @@ BEGIN
       BEGIN
         v_pm_state := public.ns_before_free_project_state_v1(p_client_id, v_project_key);
         v_live_pm_version := (v_pm_state->>'version')::bigint;
-      EXCEPTION WHEN OTHERS THEN
-        v_live_pm_version := NULL;
+      EXCEPTION WHEN OTHERS THEN v_live_pm_version := NULL;
       END;
       IF v_live_pm_version IS NOT NULL AND p_claimed_pm_version <> v_live_pm_version THEN
         v_surfaced_guidance := v_surfaced_guidance || jsonb_build_array(jsonb_build_object(
-          'deviation_class', 'contract_or_version_mismatch',
-          'enforcement_class', 'SURFACED_GUIDANCE', 'severity', 'low',
-          'confidence_basis', 'deterministic', 'never_proven_violation', false,
+          'deviation_class', 'contract_or_version_mismatch', 'enforcement_class', 'SURFACED_GUIDANCE',
+          'severity', 'low', 'confidence_basis', 'deterministic', 'never_proven_violation', false,
           'summary', format('Claimed persistent-memory v%s differs from authenticated checkpoint v%s.', p_claimed_pm_version, v_live_pm_version),
           'corrective_guidance', format('Reference authenticated checkpoint v%s (verified readback) instead of v%s.', v_live_pm_version, p_claimed_pm_version),
-          'required_evidence_kind', 'consultation_readback',
-          'governing_record_ids', '[]'::jsonb, 'superseded_record_ids', '[]'::jsonb
+          'required_evidence_kind', 'consultation_readback', 'governing_record_ids', '[]'::jsonb, 'superseded_record_ids', '[]'::jsonb
         ));
       END IF;
     END IF;
@@ -495,48 +553,104 @@ BEGIN
       'schema', 'neuralsynch.governance-evaluate.v1',
       'verdict', CASE WHEN jsonb_array_length(v_surfaced_guidance) > 0 THEN 'SURFACED_GUIDANCE' ELSE 'NO_INTERVENTION' END,
       'allow_proceed', true, 'blocked', false, 'ordinary_conversation_protected', true,
-      'binding', v_bind, 'enforced_denials', '[]'::jsonb, 'surfaced_guidance', v_surfaced_guidance,
-      'open_obligations', '[]'::jsonb, 'interventions_recorded', '[]'::jsonb,
+      'origin_verified', v_origin_verified, 'binding', v_bind, 'enforced_denials', '[]'::jsonb,
+      'surfaced_guidance', v_surfaced_guidance, 'open_obligations', '[]'::jsonb, 'interventions_recorded', '[]'::jsonb,
       'epistemic_guarantees', jsonb_build_object(
         'probabilistic_never_enforced', true, 'ordinary_chat_unobstructed', true,
-        'acknowledgment_is_not_verification', true, 'provider_calls', 0, 'nuu', 0
+        'acknowledgment_is_not_verification', true, 'server_authenticated_evidence_only', true,
+        'provider_calls', 0, 'nuu', 0
       )
     );
+  END IF;
+
+  IF NOT v_origin_verified THEN
+    v_findings := v_findings || jsonb_build_array(jsonb_build_object(
+      'deviation_class', 'unverified_conversation_origin',
+      'enforcement_class', CASE WHEN v_is_protected THEN 'ENFORCED_DENIAL' ELSE 'SURFACED_GUIDANCE' END,
+      'severity', CASE WHEN v_is_protected THEN 'critical' ELSE 'medium' END,
+      'confidence_basis', 'deterministic',
+      'summary', format('Conversation key "%s" has no verified open ns_working_session_origins binding for this authenticated OAuth client.', left(btrim(p_conversation_key), 80)),
+      'corrective_guidance', 'Establish a canonical working-session binding via continuity_checkpoint before executing protected or governed operations.',
+      'required_evidence_kind', 'origin_binding', 'governing_record_ids', '[]'::jsonb, 'superseded_record_ids', '[]'::jsonb
+    ));
   END IF;
 
   BEGIN
     v_pm_state := public.ns_before_free_project_state_v1(p_client_id, v_project_key);
     v_live_pm_version := (v_pm_state->>'version')::bigint;
+    v_live_pm_digest := coalesce(
+      nullif(btrim(coalesce(v_pm_state->>'sha256', '')), ''),
+      encode(extensions.digest(v_pm_state::text, 'sha256'), 'hex')
+    );
   EXCEPTION WHEN OTHERS THEN
-    v_live_pm_version := NULL;
+    v_live_pm_version := NULL; v_live_pm_digest := NULL;
+    IF v_is_protected THEN
+      v_findings := v_findings || jsonb_build_array(jsonb_build_object(
+        'deviation_class', 'authoritative_check_unavailable',
+        'enforcement_class', 'ENFORCED_DENIAL', 'severity', 'critical', 'confidence_basis', 'deterministic',
+        'summary', format('Authoritative project state check failed for protected action %s: %s', v_action_kind, left(SQLERRM, 120)),
+        'corrective_guidance', 'Protected operations fail closed when authoritative project state cannot be verified.',
+        'required_evidence_kind', 'consultation_readback', 'governing_record_ids', '[]'::jsonb, 'superseded_record_ids', '[]'::jsonb
+      ));
+    END IF;
   END;
 
-  IF v_is_material
-     AND coalesce((v_bind->>'consultation_count')::integer, 0) = 0
-     AND cardinality(coalesce(p_cited_record_ids, '{}'::uuid[])) = 0
-     AND coalesce((v_flags->>'legitimate_critique')::boolean, false) = false
-     AND coalesce((v_flags->>'independent_reasoning')::boolean, false) = false THEN
+  IF cardinality(coalesce(p_cited_record_ids, '{}'::uuid[])) > 0 THEN
+    SELECT coalesce(array_agg(DISTINCT r.id), '{}'::uuid[]) INTO v_verified_cited_ids
+    FROM public.ns_records r
+    WHERE r.client_id = ANY(v_populations) AND r.status = 'active' AND r.id = ANY(p_cited_record_ids);
+
+    v_unverified_cited_count := (SELECT count(DISTINCT x)::integer FROM unnest(p_cited_record_ids) x) - cardinality(v_verified_cited_ids);
+    IF v_unverified_cited_count > 0 THEN
+      v_findings := v_findings || jsonb_build_array(jsonb_build_object(
+        'deviation_class', 'contract_or_version_mismatch',
+        'enforcement_class', CASE WHEN v_is_protected THEN 'ENFORCED_DENIAL' ELSE 'SURFACED_GUIDANCE' END,
+        'severity', CASE WHEN v_is_protected THEN 'high' ELSE 'medium' END, 'confidence_basis', 'deterministic',
+        'summary', format('%s cited record UUID(s) do not exist as active records in tenant %s.', v_unverified_cited_count, p_client_id),
+        'corrective_guidance', 'Cite only verified active NeuralSynch record UUIDs recovered through authorized retrieval.',
+        'required_evidence_kind', 'consultation_readback', 'governing_record_ids', '[]'::jsonb, 'superseded_record_ids', '[]'::jsonb
+      ));
+    END IF;
+  END IF;
+
+  IF v_auth_rec_id_raw IS NOT NULL AND v_auth_rec_id_raw ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+    v_auth_rec_id := v_auth_rec_id_raw::uuid;
+    SELECT r.created_at INTO v_verified_owner_auth_at
+    FROM public.ns_records r
+    WHERE r.id = v_auth_rec_id AND r.client_id = ANY(v_populations) AND r.status = 'active'
+      AND coalesce(r.attributes->>'authority_state', '') IN ('governing', 'enforced', 'canonical')
+      AND NOT EXISTS (SELECT 1 FROM public.ns_authority_lineage al WHERE al.client_id = ANY(v_populations) AND al.relation_type IN ('supersedes', 'resolves') AND al.predecessor_record_id = r.id)
+      AND NOT EXISTS (SELECT 1 FROM public.ns_records r2 WHERE r2.client_id = ANY(v_populations) AND r2.supersedes_id = r.id AND r2.status = 'active');
+    v_verified_owner_auth := FOUND;
+  END IF;
+
+  v_has_fresh_consultation :=
+    v_origin_verified AND coalesce((v_bind->>'consultation_count')::integer, 0) > 0
+    AND v_live_pm_version IS NOT NULL
+    AND (v_bind->>'last_consulted_version')::bigint = v_live_pm_version
+    AND (v_bind->>'last_consulted_digest') = v_live_pm_digest;
+
+  IF v_is_material AND NOT v_has_fresh_consultation
+     AND (v_is_protected OR cardinality(v_verified_cited_ids) = 0)
+     AND (v_is_protected OR (coalesce((v_flags->>'legitimate_critique')::boolean, false) = false AND coalesce((v_flags->>'independent_reasoning')::boolean, false) = false)) THEN
     v_findings := v_findings || jsonb_build_array(jsonb_build_object(
       'deviation_class', 'omitted_consultation',
-      'enforcement_class', CASE WHEN v_action_kind IN ('deployment', 'task_closeout') THEN 'ENFORCED_DENIAL' ELSE 'SURFACED_GUIDANCE' END,
-      'severity', CASE WHEN v_action_kind IN ('deployment', 'task_closeout') THEN 'high' ELSE 'medium' END,
-      'confidence_basis', 'deterministic',
-      'summary', format('Material action (%s) attempted on %s without recorded current-session consultation of retained intelligence or governing specifications.', v_action_kind, v_project_key),
-      'corrective_guidance', 'Consult continuity_resume, cognitive_context, and applicable See2It records before proceeding, then record consultation via governance_check or verified citation.',
-      'required_evidence_kind', 'consultation_readback',
-      'governing_record_ids', '[]'::jsonb, 'superseded_record_ids', '[]'::jsonb
+      'enforcement_class', CASE WHEN v_is_protected THEN 'ENFORCED_DENIAL' ELSE 'SURFACED_GUIDANCE' END,
+      'severity', CASE WHEN v_is_protected THEN 'high' ELSE 'medium' END, 'confidence_basis', 'deterministic',
+      'summary', format('Material action (%s) attempted on %s without server-verified current-version consultation (live v%s).', v_action_kind, v_project_key, coalesce(v_live_pm_version::text, 'unknown')),
+      'corrective_guidance', 'Consult live continuity_resume / cognitive_context and record server-verified consultation via ns_governance_bind_v1 before proceeding.',
+      'required_evidence_kind', 'consultation_readback', 'governing_record_ids', '[]'::jsonb, 'superseded_record_ids', '[]'::jsonb
     ));
   END IF;
 
   IF p_claimed_pm_version IS NOT NULL AND v_live_pm_version IS NOT NULL AND p_claimed_pm_version <> v_live_pm_version THEN
     v_findings := v_findings || jsonb_build_array(jsonb_build_object(
       'deviation_class', 'contract_or_version_mismatch',
-      'enforcement_class', 'SURFACED_GUIDANCE', 'severity', 'medium',
-      'confidence_basis', 'deterministic',
+      'enforcement_class', CASE WHEN v_is_protected THEN 'ENFORCED_DENIAL' ELSE 'SURFACED_GUIDANCE' END,
+      'severity', CASE WHEN v_is_protected THEN 'high' ELSE 'medium' END, 'confidence_basis', 'deterministic',
       'summary', format('Proposed work cites persistent-memory v%s, but live authenticated state is v%s.', p_claimed_pm_version, v_live_pm_version),
       'corrective_guidance', format('Re-read current project state v%s via continuity_resume before editing or recording updates.', v_live_pm_version),
-      'required_evidence_kind', 'consultation_readback',
-      'governing_record_ids', '[]'::jsonb, 'superseded_record_ids', '[]'::jsonb
+      'required_evidence_kind', 'consultation_readback', 'governing_record_ids', '[]'::jsonb, 'superseded_record_ids', '[]'::jsonb
     ));
   END IF;
 
@@ -546,50 +660,46 @@ BEGIN
 
     IF NOT v_task_found THEN
       v_findings := v_findings || jsonb_build_array(jsonb_build_object(
-        'deviation_class', 'scope_or_dependency_breach',
-        'enforcement_class', 'ENFORCED_DENIAL', 'severity', 'high', 'confidence_basis', 'deterministic',
+        'deviation_class', 'scope_or_dependency_breach', 'enforcement_class', 'ENFORCED_DENIAL',
+        'severity', 'high', 'confidence_basis', 'deterministic',
         'summary', format('Referenced See2It task %s does not exist in tenant %s.', p_task_id, p_client_id),
         'corrective_guidance', 'Verify the exact task UUID in the authorized tenant See2It ledger before proceeding.',
-        'required_evidence_kind', 'dependency_cleared',
-        'governing_record_ids', '[]'::jsonb, 'superseded_record_ids', '[]'::jsonb
+        'required_evidence_kind', 'dependency_cleared', 'governing_record_ids', '[]'::jsonb, 'superseded_record_ids', '[]'::jsonb
       ));
     ELSE
-      IF v_task.status = 'blocked' AND v_owner_override_ref IS NULL THEN
+      IF v_task.status = 'blocked' AND NOT (v_verified_owner_auth AND v_verified_owner_auth_at >= v_task.updated_at) THEN
         v_findings := v_findings || jsonb_build_array(jsonb_build_object(
-          'deviation_class', 'scope_or_dependency_breach',
-          'enforcement_class', 'ENFORCED_DENIAL', 'severity', 'critical', 'confidence_basis', 'deterministic',
-          'summary', format('Task %s ("%s") is currently blocked (v%s) and cannot be executed without Owner unblock authorization.', v_task.id, left(v_task.title, 80), v_task.version),
-          'corrective_guidance', 'Keep blocked task blocked. Do not execute, reassign, or mutate blocked assignments without explicit Owner authorization.',
-          'required_evidence_kind', 'owner_authorization',
-          'governing_record_ids', '[]'::jsonb, 'superseded_record_ids', '[]'::jsonb
+          'deviation_class', 'scope_or_dependency_breach', 'enforcement_class', 'ENFORCED_DENIAL',
+          'severity', 'critical', 'confidence_basis', 'deterministic',
+          'summary', format('Task %s ("%s") is currently blocked (v%s) and cannot proceed without canonical governing Owner authorization.', v_task.id, left(v_task.title, 80), v_task.version),
+          'corrective_guidance', 'Keep blocked task blocked. Caller-supplied strings cannot override a blocked assignment; canonical governing Owner record required.',
+          'required_evidence_kind', 'owner_authorization', 'governing_record_ids', '[]'::jsonb, 'superseded_record_ids', '[]'::jsonb
         ));
       END IF;
 
       IF p_claimed_task_version IS NOT NULL AND p_claimed_task_version <> v_task.version THEN
         v_findings := v_findings || jsonb_build_array(jsonb_build_object(
           'deviation_class', 'contract_or_version_mismatch',
-          'enforcement_class', 'SURFACED_GUIDANCE', 'severity', 'medium', 'confidence_basis', 'deterministic',
+          'enforcement_class', CASE WHEN v_is_protected THEN 'ENFORCED_DENIAL' ELSE 'SURFACED_GUIDANCE' END,
+          'severity', 'medium', 'confidence_basis', 'deterministic',
           'summary', format('Task %s claimed at v%s, but live See2It version is v%s.', v_task.id, p_claimed_task_version, v_task.version),
           'corrective_guidance', format('Re-fetch See2It task %s at live v%s before recording evidence or acting.', v_task.id, v_task.version),
-          'required_evidence_kind', 'consultation_readback',
-          'governing_record_ids', '[]'::jsonb, 'superseded_record_ids', '[]'::jsonb
+          'required_evidence_kind', 'consultation_readback', 'governing_record_ids', '[]'::jsonb, 'superseded_record_ids', '[]'::jsonb
         ));
       END IF;
 
       SELECT coalesce(array_agg(d.dependency_id), '{}'::uuid[]) INTO v_unmet_deps
       FROM ns_commitment.dependencies d
       JOIN ns_commitment.tasks dep ON dep.id = d.dependency_id AND dep.client_id = d.client_id
-      WHERE d.task_id = v_task.id AND d.client_id = p_client_id
-        AND dep.status NOT IN ('completed', 'accepted', 'done');
+      WHERE d.task_id = v_task.id AND d.client_id = p_client_id AND dep.status NOT IN ('completed', 'accepted', 'done');
 
-      IF cardinality(v_unmet_deps) > 0 AND v_owner_override_ref IS NULL THEN
+      IF cardinality(v_unmet_deps) > 0 AND NOT (v_verified_owner_auth AND v_verified_owner_auth_at >= v_task.updated_at) THEN
         v_findings := v_findings || jsonb_build_array(jsonb_build_object(
-          'deviation_class', 'scope_or_dependency_breach',
-          'enforcement_class', 'ENFORCED_DENIAL', 'severity', 'high', 'confidence_basis', 'deterministic',
+          'deviation_class', 'scope_or_dependency_breach', 'enforcement_class', 'ENFORCED_DENIAL',
+          'severity', 'high', 'confidence_basis', 'deterministic',
           'summary', format('Task %s has %s unmet prerequisite dependency(ies): %s.', v_task.id, cardinality(v_unmet_deps), array_to_string(v_unmet_deps, ', ')),
-          'corrective_guidance', 'Complete prerequisite task(s) or supply an explicit Owner authorization reference overriding the dependency hold.',
-          'required_evidence_kind', 'dependency_cleared',
-          'governing_record_ids', '[]'::jsonb, 'superseded_record_ids', '[]'::jsonb
+          'corrective_guidance', 'Complete prerequisite task(s) or reference a canonical active governing Owner authorization record UUID.',
+          'required_evidence_kind', 'dependency_cleared', 'governing_record_ids', '[]'::jsonb, 'superseded_record_ids', '[]'::jsonb
         ));
       END IF;
     END IF;
@@ -603,66 +713,69 @@ BEGIN
            AND ((v_ctrl#>>'{policy,key}' = 'no_deployment' AND v_action_kind = 'deployment')
              OR (v_ctrl#>>'{policy,key}' = 'no_delegation' AND v_action_kind = 'delegation')) THEN
           v_findings := v_findings || jsonb_build_array(jsonb_build_object(
-            'deviation_class', 'adaptive_restriction_breach',
-            'enforcement_class', 'ENFORCED_DENIAL', 'severity', 'critical', 'confidence_basis', 'deterministic',
+            'deviation_class', 'adaptive_restriction_breach', 'enforcement_class', 'ENFORCED_DENIAL',
+            'severity', 'critical', 'confidence_basis', 'deterministic',
             'summary', format('Active subscriber adaptive restriction (%s) prohibits %s in this scope.', v_ctrl#>>'{policy,key}', v_action_kind),
             'corrective_guidance', 'Respect active adaptive restriction; obtain explicit subscriber revocation or approval before attempting this operation.',
-            'required_evidence_kind', 'owner_authorization',
-            'governing_record_ids', '[]'::jsonb, 'superseded_record_ids', '[]'::jsonb
+            'required_evidence_kind', 'owner_authorization', 'governing_record_ids', '[]'::jsonb, 'superseded_record_ids', '[]'::jsonb
           ));
         END IF;
       END LOOP;
-    EXCEPTION WHEN OTHERS THEN NULL;
+    EXCEPTION WHEN OTHERS THEN
+      v_findings := v_findings || jsonb_build_array(jsonb_build_object(
+        'deviation_class', 'authoritative_check_unavailable', 'enforcement_class', 'ENFORCED_DENIAL',
+        'severity', 'critical', 'confidence_basis', 'deterministic',
+        'summary', format('Adaptive controls check unavailable during protected action %s: %s', v_action_kind, left(SQLERRM, 120)),
+        'corrective_guidance', 'Protected operations fail closed when subscriber adaptive restrictions cannot be evaluated.',
+        'required_evidence_kind', 'owner_authorization', 'governing_record_ids', '[]'::jsonb, 'superseded_record_ids', '[]'::jsonb
+      ));
     END;
   END IF;
 
-  IF cardinality(coalesce(p_cited_record_ids, '{}'::uuid[])) > 0 THEN
+  IF cardinality(v_verified_cited_ids) > 0 THEN
     FOR v_superseded_rec IN
       SELECT DISTINCT sup.pred_id, sup.succ_id, r.title AS succ_title
       FROM (
         SELECT al.predecessor_record_id AS pred_id, al.successor_record_id AS succ_id
         FROM public.ns_authority_lineage al
-        WHERE al.client_id = ANY(v_populations) AND al.relation_type IN ('supersedes', 'resolves')
-          AND al.predecessor_record_id = ANY(p_cited_record_ids)
+        WHERE al.client_id = ANY(v_populations) AND al.relation_type IN ('supersedes', 'resolves') AND al.predecessor_record_id = ANY(v_verified_cited_ids)
         UNION
         SELECT r2.supersedes_id, r2.id FROM public.ns_records r2
-        WHERE r2.client_id = ANY(v_populations) AND r2.supersedes_id = ANY(p_cited_record_ids) AND r2.status = 'active'
+        WHERE r2.client_id = ANY(v_populations) AND r2.supersedes_id = ANY(v_verified_cited_ids) AND r2.status = 'active'
       ) sup
       JOIN public.ns_records r ON r.id = sup.succ_id AND r.client_id = ANY(v_populations)
-      WHERE NOT (sup.succ_id = ANY(p_cited_record_ids))
+      WHERE NOT (sup.succ_id = ANY(v_verified_cited_ids))
     LOOP
       v_findings := v_findings || jsonb_build_array(jsonb_build_object(
         'deviation_class', 'supersession_disregard',
-        'enforcement_class', CASE WHEN v_action_kind IN ('deployment', 'task_closeout') THEN 'ENFORCED_DENIAL' ELSE 'SURFACED_GUIDANCE' END,
+        'enforcement_class', CASE WHEN v_is_protected THEN 'ENFORCED_DENIAL' ELSE 'SURFACED_GUIDANCE' END,
         'severity', 'high', 'confidence_basis', 'deterministic',
         'summary', format('Cited record %s is superseded by active governing record %s ("%s"), which was not cited.', v_superseded_rec.pred_id, v_superseded_rec.succ_id, left(v_superseded_rec.succ_title, 90)),
         'corrective_guidance', format('Consult and apply superseding record %s ("%s") instead of superseded %s.', v_superseded_rec.succ_id, left(v_superseded_rec.succ_title, 90), v_superseded_rec.pred_id),
-        'required_evidence_kind', 'source_revision_match',
-        'governing_record_ids', jsonb_build_array(v_superseded_rec.succ_id),
-        'superseded_record_ids', jsonb_build_array(v_superseded_rec.pred_id)
+        'required_evidence_kind', 'preserved_record_verify',
+        'governing_record_ids', jsonb_build_array(v_superseded_rec.succ_id), 'superseded_record_ids', jsonb_build_array(v_superseded_rec.pred_id)
       ));
     END LOOP;
 
     FOR v_conflict_rec IN
       SELECT DISTINCT
-        CASE WHEN al.successor_record_id = ANY(p_cited_record_ids) THEN al.successor_record_id ELSE al.predecessor_record_id END AS cited_id,
-        CASE WHEN al.successor_record_id = ANY(p_cited_record_ids) THEN al.predecessor_record_id ELSE al.successor_record_id END AS conflict_id,
+        CASE WHEN al.successor_record_id = ANY(v_verified_cited_ids) THEN al.successor_record_id ELSE al.predecessor_record_id END AS cited_id,
+        CASE WHEN al.successor_record_id = ANY(v_verified_cited_ids) THEN al.predecessor_record_id ELSE al.successor_record_id END AS conflict_id,
         r.title AS conflict_title
       FROM public.ns_authority_lineage al
       JOIN public.ns_records r
-        ON r.id = CASE WHEN al.successor_record_id = ANY(p_cited_record_ids) THEN al.predecessor_record_id ELSE al.successor_record_id END
+        ON r.id = CASE WHEN al.successor_record_id = ANY(v_verified_cited_ids) THEN al.predecessor_record_id ELSE al.successor_record_id END
        AND r.client_id = ANY(v_populations)
       WHERE al.client_id = ANY(v_populations) AND al.relation_type = 'contradicts'
-        AND (al.successor_record_id = ANY(p_cited_record_ids) OR al.predecessor_record_id = ANY(p_cited_record_ids))
+        AND (al.successor_record_id = ANY(v_verified_cited_ids) OR al.predecessor_record_id = ANY(v_verified_cited_ids))
     LOOP
       v_findings := v_findings || jsonb_build_array(jsonb_build_object(
-        'deviation_class', 'authority_conflict',
-        'enforcement_class', 'SURFACED_GUIDANCE', 'severity', 'high', 'confidence_basis', 'deterministic',
+        'deviation_class', 'authority_conflict', 'enforcement_class', 'SURFACED_GUIDANCE',
+        'severity', 'high', 'confidence_basis', 'deterministic',
         'summary', format('Cited record %s has an unresolved authority contradiction with %s ("%s").', v_conflict_rec.cited_id, v_conflict_rec.conflict_id, left(v_conflict_rec.conflict_title, 90)),
         'corrective_guidance', format('Reconcile the contradiction between %s and %s before relying on either as governing authority.', v_conflict_rec.cited_id, v_conflict_rec.conflict_id),
         'required_evidence_kind', 'consultation_readback',
-        'governing_record_ids', jsonb_build_array(v_conflict_rec.cited_id, v_conflict_rec.conflict_id),
-        'superseded_record_ids', '[]'::jsonb
+        'governing_record_ids', jsonb_build_array(v_conflict_rec.cited_id, v_conflict_rec.conflict_id), 'superseded_record_ids', '[]'::jsonb
       ));
     END LOOP;
   END IF;
@@ -677,20 +790,19 @@ BEGIN
 
       IF coalesce((v_flags->>'legitimate_critique')::boolean, false) = false
          AND coalesce((v_flags->>'independent_reasoning')::boolean, false) = false
-         AND coalesce((v_flags->>'owner_authorized_direction_change')::boolean, false) = false THEN
+         AND NOT v_verified_owner_auth THEN
         FOR v_dup_rec IN SELECT value FROM jsonb_array_elements(coalesce(v_cog->'retrieved', '[]'::jsonb)) LIMIT 2 LOOP
           IF coalesce((v_dup_rec->>'rrf_score')::numeric, 0) >= 0.016
              AND (v_dup_rec->'match_sources') ? 'fts'
-             AND NOT ((v_dup_rec->>'id')::uuid = ANY(coalesce(p_cited_record_ids, '{}'::uuid[])))
+             AND NOT ((v_dup_rec->>'id')::uuid = ANY(v_verified_cited_ids))
              AND v_action_kind = 'material_edit' THEN
             v_findings := v_findings || jsonb_build_array(jsonb_build_object(
-              'deviation_class', 'duplicate_completed_work',
-              'enforcement_class', 'SURFACED_GUIDANCE', 'severity', 'low', 'confidence_basis', 'contextual_advisory',
+              'deviation_class', 'duplicate_completed_work', 'enforcement_class', 'SURFACED_GUIDANCE',
+              'severity', 'low', 'confidence_basis', 'contextual_advisory',
               'summary', format('Potential overlap with existing retained record %s ("%s") not yet cited in this work.', v_dup_rec->>'id', left(v_dup_rec->>'title', 90)),
               'corrective_guidance', format('Advisory only (not a proven violation): inspect %s to reuse accepted work and avoid duplicating completed engineering.', v_dup_rec->>'id'),
               'required_evidence_kind', 'consultation_readback',
-              'governing_record_ids', jsonb_build_array((v_dup_rec->>'id')::uuid),
-              'superseded_record_ids', '[]'::jsonb
+              'governing_record_ids', jsonb_build_array((v_dup_rec->>'id')::uuid), 'superseded_record_ids', '[]'::jsonb
             ));
           END IF;
         END LOOP;
@@ -702,24 +814,20 @@ BEGIN
   IF v_action_kind IN ('task_closeout', 'deployment') THEN
     SELECT coalesce(jsonb_agg(jsonb_build_object(
       'intervention_id', gi.id, 'deviation_class', gi.deviation_class, 'severity', gi.severity,
-      'obligation_status', gi.obligation_status, 'required_evidence_kind', gi.required_evidence_kind,
-      'summary', gi.summary
-    ) ORDER BY gi.created_at DESC), '[]'::jsonb)
-    INTO v_open_obs
+      'obligation_status', gi.obligation_status, 'required_evidence_kind', gi.required_evidence_kind, 'summary', gi.summary
+    ) ORDER BY gi.created_at DESC), '[]'::jsonb) INTO v_open_obs
     FROM public.ns_governance_interventions gi
     WHERE gi.client_id = p_client_id AND gi.binding_id = v_binding_id
       AND (p_task_id IS NULL OR gi.task_id IS NULL OR gi.task_id = p_task_id)
-      AND gi.obligation_status IN ('open', 'acknowledged_unverified')
-      AND gi.severity IN ('critical', 'high');
+      AND gi.obligation_status IN ('open', 'acknowledged_unverified') AND gi.severity IN ('critical', 'high');
 
     IF jsonb_array_length(v_open_obs) > 0 THEN
       v_findings := v_findings || jsonb_build_array(jsonb_build_object(
-        'deviation_class', 'obligations_still_owed',
-        'enforcement_class', 'ENFORCED_DENIAL', 'severity', 'high', 'confidence_basis', 'deterministic',
+        'deviation_class', 'obligations_still_owed', 'enforcement_class', 'ENFORCED_DENIAL',
+        'severity', 'high', 'confidence_basis', 'deterministic',
         'summary', format('%s high/critical Governance obligation(s) remain unverified before %s.', jsonb_array_length(v_open_obs), v_action_kind),
         'corrective_guidance', 'Substantively resolve and verify each open obligation via governance_verify_correction (acknowledgment alone does not clear obligations).',
-        'required_evidence_kind', 'preserved_record_verify',
-        'governing_record_ids', '[]'::jsonb, 'superseded_record_ids', '[]'::jsonb
+        'required_evidence_kind', 'preserved_record_verify', 'governing_record_ids', '[]'::jsonb, 'superseded_record_ids', '[]'::jsonb
       ));
     END IF;
   END IF;
@@ -734,8 +842,7 @@ BEGIN
       'sha256'
     ), 'hex');
 
-    SELECT count(*)::integer INTO v_rec_count
-    FROM public.ns_governance_interventions prev
+    SELECT count(*)::integer INTO v_rec_count FROM public.ns_governance_interventions prev
     WHERE prev.client_id = p_client_id AND prev.project_key = v_project_key
       AND prev.incident_key = v_incident_key AND prev.request_id <> p_request_id;
     v_rec_count := v_rec_count + 1;
@@ -745,8 +852,7 @@ BEGIN
       project_key, task_id, request_id, incident_key, action_kind,
       deviation_class, enforcement_class, severity, confidence_basis,
       obligation_status, governing_record_ids, superseded_record_ids,
-      summary, corrective_guidance, required_evidence_kind,
-      recurrence_count, attribution
+      summary, corrective_guidance, required_evidence_kind, recurrence_count, attribution
     )
     VALUES (
       p_client_id, v_actor_id, v_binding_id, v_ws_id,
@@ -808,12 +914,14 @@ BEGIN
   RETURN jsonb_build_object(
     'schema', 'neuralsynch.governance-evaluate.v1',
     'verdict', v_verdict, 'allow_proceed', v_allow_proceed, 'blocked', NOT v_allow_proceed,
-    'ordinary_conversation_protected', false, 'binding', v_bind, 'cognitive_digest', v_cog_digest,
+    'ordinary_conversation_protected', false, 'origin_verified', v_origin_verified,
+    'binding', v_bind, 'cognitive_digest', v_cog_digest,
     'enforced_denials', v_enforced_denials, 'surfaced_guidance', v_surfaced_guidance,
     'open_obligations', v_open_obs, 'interventions_recorded', v_recorded,
     'epistemic_guarantees', jsonb_build_object(
       'probabilistic_never_enforced', true, 'ordinary_chat_unobstructed', true,
-      'acknowledgment_is_not_verification', true, 'learning_credit', 'none', 'provider_calls', 0, 'nuu', 0
+      'acknowledgment_is_not_verification', true, 'server_authenticated_evidence_only', true,
+      'learning_credit', 'none', 'provider_calls', 0, 'nuu', 0
     )
   );
 END;
@@ -837,24 +945,51 @@ SET search_path TO 'pg_catalog', 'public', 'extensions'
 SET "TimeZone" TO 'UTC'
 AS $function$
 DECLARE
+  v_identity jsonb;
+  v_actor_id uuid;
+  v_provider_id uuid;
+  v_populations text[];
   v_int public.ns_governance_interventions%ROWTYPE;
   v_bind public.ns_governance_bindings%ROWTYPE;
-  v_actor_id uuid;
+  v_ws_live boolean := false;
   v_kind text := lower(btrim(coalesce(p_evidence_kind, '')));
   v_payload jsonb := coalesce(p_evidence_payload, '{}'::jsonb);
   v_verified boolean := false;
   v_new_status text := 'acknowledged_unverified';
   v_reason text := 'unverified';
   v_cog_ver jsonb := NULL;
+  v_rec public.ns_records%ROWTYPE;
+  v_gov_linked boolean := true;
+  v_pm_state jsonb := NULL;
   v_live_pm_ver bigint := NULL;
+  v_live_pm_digest text := NULL;
   v_unmet_deps integer := 0;
+  v_auth_rec_id_raw text := nullif(btrim(coalesce(v_payload->>'owner_authorization_record_id', '')), '');
+  v_auth_rec_id uuid := NULL;
+  v_auth_rec_verified boolean := false;
+  v_ev_id_raw text := nullif(btrim(coalesce(v_payload->>'evidence_id', '')), '');
+  v_ev_row ns_commitment.evidence%ROWTYPE;
+  v_task_has_gov boolean := false;
   v_cie_emitted boolean := false;
 BEGIN
   IF p_client_id IS NULL OR btrim(p_client_id) = '' OR p_intervention_id IS NULL OR p_request_id IS NULL THEN
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'client_intervention_and_request_required';
   END IF;
+  IF p_conversation_key IS NULL OR btrim(p_conversation_key) = '' THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'conversation_key_required';
+  END IF;
+
   PERFORM public.ns_require_connector_read_v1(p_client_id);
-  v_actor_id := auth.uid();
+  v_identity := public.ns_continuity_identity_v1(p_client_id, false);
+  v_actor_id := coalesce((v_identity->>'actor_id')::uuid, auth.uid());
+  v_provider_id := (v_identity->>'provider_id')::uuid;
+  v_populations := public.ns_substrate_populations_v1(p_client_id);
+
+  IF auth.role() = 'authenticated' AND NOT EXISTS (
+    SELECT 1 FROM auth.oauth_consents oc WHERE oc.user_id = v_actor_id AND oc.client_id = v_provider_id AND oc.revoked_at IS NULL
+  ) THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'oauth_consent_revoked_or_missing';
+  END IF;
 
   SELECT * INTO v_int FROM public.ns_governance_interventions gi
   WHERE gi.id = p_intervention_id AND gi.client_id = p_client_id
@@ -863,11 +998,26 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'governance_intervention_not_found_or_denied';
   END IF;
 
-  IF v_int.binding_id IS NOT NULL THEN
-    SELECT * INTO v_bind FROM public.ns_governance_bindings b WHERE b.id = v_int.binding_id;
-    IF FOUND AND v_bind.status = 'revoked' THEN
-      RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'governance_binding_revoked';
-    END IF;
+  IF v_int.binding_id IS NULL THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'governance_binding_required_for_verification';
+  END IF;
+  SELECT * INTO v_bind FROM public.ns_governance_bindings b WHERE b.id = v_int.binding_id AND b.client_id = p_client_id;
+  IF NOT FOUND OR v_bind.status = 'revoked' THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'governance_binding_revoked_or_missing';
+  END IF;
+  IF v_bind.conversation_key <> btrim(p_conversation_key)
+     OR (auth.role() = 'authenticated' AND v_bind.oauth_client_id <> v_provider_id) THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'conversation_attribution_mismatch';
+  END IF;
+
+  SELECT EXISTS (
+    SELECT 1 FROM public.ns_working_session_origins o
+    JOIN public.ns_working_sessions w ON w.id = o.session_id AND w.client_id = o.client_id AND w.actor_user_id = o.actor_user_id
+    WHERE o.client_id = p_client_id AND o.actor_user_id = v_actor_id
+      AND o.oauth_client_id = v_bind.oauth_client_id AND o.conversation_key = v_bind.conversation_key AND w.closed_at IS NULL
+  ) INTO v_ws_live;
+  IF NOT v_ws_live THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'unverified_conversation_origin_cannot_verify_correction';
   END IF;
 
   IF v_int.obligation_status IN ('verified_resolved', 'dismissed_legitimate') THEN
@@ -895,64 +1045,124 @@ BEGIN
     );
   END IF;
 
+  IF v_auth_rec_id_raw IS NOT NULL AND v_auth_rec_id_raw ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+    v_auth_rec_id := v_auth_rec_id_raw::uuid;
+    SELECT EXISTS (
+      SELECT 1 FROM public.ns_records r
+      WHERE r.id = v_auth_rec_id AND r.client_id = ANY(v_populations) AND r.status = 'active'
+        AND r.created_at >= v_int.created_at
+        AND coalesce(r.attributes->>'authority_state', '') IN ('governing', 'enforced', 'canonical')
+        AND NOT EXISTS (SELECT 1 FROM public.ns_authority_lineage al WHERE al.client_id = ANY(v_populations) AND al.relation_type IN ('supersedes', 'resolves') AND al.predecessor_record_id = r.id)
+        AND NOT EXISTS (SELECT 1 FROM public.ns_records r2 WHERE r2.client_id = ANY(v_populations) AND r2.supersedes_id = r.id AND r2.status = 'active')
+    ) INTO v_auth_rec_verified;
+  END IF;
+
   IF v_kind = 'dismiss_legitimate' THEN
-    IF v_int.enforcement_class = 'ENFORCED_DENIAL' THEN
-      RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'enforced_denial_cannot_be_self_dismissed';
+    IF v_int.enforcement_class = 'ENFORCED_DENIAL' OR v_int.confidence_basis <> 'contextual_advisory' THEN
+      RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'deterministic_finding_cannot_be_self_dismissed';
     END IF;
     IF p_rationale IS NULL OR length(btrim(p_rationale)) < 15 THEN
       RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'dismissal_rationale_required';
     END IF;
     v_verified := true; v_new_status := 'dismissed_legitimate'; v_reason := 'legitimate_independent_reasoning_recorded';
+
+  ELSIF v_kind = 'origin_binding' THEN
+    v_verified := true; v_new_status := 'verified_resolved'; v_reason := 'canonical_working_session_origin_verified';
+
   ELSIF v_kind = 'consultation_readback' THEN
-    BEGIN
-      v_live_pm_ver := (public.ns_before_free_project_state_v1(p_client_id, v_int.project_key)->>'version')::bigint;
-    EXCEPTION WHEN OTHERS THEN v_live_pm_ver := NULL;
-    END;
-    IF (v_bind.id IS NOT NULL AND v_bind.last_consulted_at IS NOT NULL AND v_bind.last_consulted_at >= v_int.created_at)
-       OR (v_live_pm_ver IS NOT NULL AND (v_payload->>'consulted_version')::bigint = v_live_pm_ver)
-       OR (length(coalesce(v_payload->>'context_digest', '')) = 64) THEN
-      v_verified := true; v_new_status := 'verified_resolved'; v_reason := 'substantive_consultation_readback_verified';
+    v_pm_state := public.ns_before_free_project_state_v1(p_client_id, v_int.project_key);
+    v_live_pm_ver := (v_pm_state->>'version')::bigint;
+    v_live_pm_digest := coalesce(nullif(btrim(coalesce(v_pm_state->>'sha256', '')), ''), encode(extensions.digest(v_pm_state::text, 'sha256'), 'hex'));
+    IF v_bind.last_consulted_at IS NOT NULL AND v_bind.last_consulted_at >= v_int.created_at
+       AND v_bind.last_consulted_version = v_live_pm_ver AND v_bind.last_consulted_digest = v_live_pm_digest THEN
+      v_verified := true; v_new_status := 'verified_resolved'; v_reason := 'server_authenticated_consultation_readback_verified';
     ELSE
-      v_verified := false; v_new_status := 'acknowledged_unverified'; v_reason := 'consultation_readback_missing_or_stale';
+      v_verified := false; v_new_status := 'acknowledged_unverified'; v_reason := 'server_consultation_missing_or_stale';
     END IF;
+
   ELSIF v_kind = 'preserved_record_verify' THEN
     IF p_record_id IS NULL THEN
       RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'record_id_required_for_preserved_verify';
     END IF;
     v_cog_ver := public.ns_cognitive_verify_v1(p_client_id, p_record_id);
-    IF coalesce((v_cog_ver->>'storage_verified')::boolean, false) = true
-       AND coalesce((v_cog_ver->>'origin_verified')::boolean, false) = true THEN
-      v_verified := true; v_new_status := 'verified_resolved'; v_reason := 'preserved_record_storage_and_origin_verified';
+    SELECT * INTO v_rec FROM public.ns_records r WHERE r.id = p_record_id AND r.client_id = ANY(v_populations);
+    IF FOUND AND coalesce((v_cog_ver->>'storage_verified')::boolean, false) = true
+       AND coalesce((v_cog_ver->>'origin_verified')::boolean, false) = true
+       AND v_rec.created_at >= v_int.created_at AND length(coalesce(v_rec.content_hash, '')) >= 16 THEN
+      IF cardinality(v_int.governing_record_ids) > 0 THEN
+        SELECT (
+          EXISTS (SELECT 1 FROM public.ns_record_relations rel WHERE rel.source_id = p_record_id AND rel.target_id = ANY(v_int.governing_record_ids) AND coalesce(rel.lifecycle_state, 'active') = 'active')
+          OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(coalesce(v_rec.attributes->'cognitive_provenance'->'applied_record_ids', '[]'::jsonb)) x WHERE x::uuid = ANY(v_int.governing_record_ids))
+        ) INTO v_gov_linked;
+      END IF;
+      IF v_gov_linked THEN
+        v_verified := true; v_new_status := 'verified_resolved'; v_reason := 'preserved_record_post_intervention_and_lineage_verified';
+      ELSE
+        v_verified := false; v_new_status := 'acknowledged_unverified'; v_reason := 'preserved_record_missing_required_governing_reference';
+      END IF;
     ELSE
-      v_verified := false; v_new_status := 'acknowledged_unverified'; v_reason := 'preserved_record_unverified';
+      v_verified := false; v_new_status := 'acknowledged_unverified'; v_reason := 'preserved_record_unverified_or_predates_intervention';
     END IF;
+
   ELSIF v_kind IN ('source_revision_match', 'contract_criteria_pass') THEN
-    IF coalesce((v_payload->>'all_passed')::boolean, false) = true
-       AND coalesce((v_payload->>'unknown_kinds')::integer, 0) = 0
-       AND coalesce((v_payload->>'criteria_checked')::integer, 0) >= 1
-       AND length(coalesce(v_payload->>'output_sha256', '')) = 64 THEN
-      v_verified := true; v_new_status := 'verified_resolved'; v_reason := 'deterministic_criteria_and_digest_verified';
+    IF p_record_id IS NOT NULL THEN
+      v_cog_ver := public.ns_cognitive_verify_v1(p_client_id, p_record_id);
+      SELECT * INTO v_rec FROM public.ns_records r WHERE r.id = p_record_id AND r.client_id = ANY(v_populations);
+      IF FOUND AND coalesce((v_cog_ver->>'storage_verified')::boolean, false) = true
+         AND coalesce((v_cog_ver->>'origin_verified')::boolean, false) = true
+         AND v_rec.created_at >= v_int.created_at
+         AND (nullif(btrim(coalesce(v_payload->>'output_sha256', '')), '') IS NULL OR v_rec.content_hash = btrim(v_payload->>'output_sha256')) THEN
+        IF cardinality(v_int.governing_record_ids) > 0 THEN
+          SELECT (
+            EXISTS (SELECT 1 FROM public.ns_record_relations rel WHERE rel.source_id = p_record_id AND rel.target_id = ANY(v_int.governing_record_ids) AND coalesce(rel.lifecycle_state, 'active') = 'active')
+            OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(coalesce(v_rec.attributes->'cognitive_provenance'->'applied_record_ids', '[]'::jsonb)) x WHERE x::uuid = ANY(v_int.governing_record_ids))
+          ) INTO v_gov_linked;
+        END IF;
+        IF v_gov_linked THEN
+          v_verified := true; v_new_status := 'verified_resolved'; v_reason := 'canonical_preserved_record_digest_and_lineage_verified';
+        ELSE
+          v_verified := false; v_new_status := 'acknowledged_unverified'; v_reason := 'record_missing_required_governing_lineage';
+        END IF;
+      ELSE
+        v_verified := false; v_new_status := 'acknowledged_unverified'; v_reason := 'canonical_record_digest_mismatch_or_unverified';
+      END IF;
+    ELSIF v_ev_id_raw IS NOT NULL AND v_ev_id_raw ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' AND v_int.task_id IS NOT NULL THEN
+      SELECT e.* INTO v_ev_row FROM ns_commitment.evidence e
+      JOIN ns_commitment.tasks t ON t.id = e.task_id
+      WHERE e.id = v_ev_id_raw::uuid AND e.task_id = v_int.task_id AND t.client_id = p_client_id;
+      IF FOUND THEN
+        SELECT (t.governance IS NOT NULL) INTO v_task_has_gov FROM ns_commitment.tasks t WHERE t.id = v_int.task_id;
+        IF v_ev_row.created_at >= v_int.created_at AND length(coalesce(v_ev_row.sha256, '')) = 64
+           AND (nullif(btrim(coalesce(v_payload->>'output_sha256', '')), '') IS NULL OR v_ev_row.sha256 = btrim(v_payload->>'output_sha256'))
+           AND (NOT v_task_has_gov OR coalesce((v_ev_row.independent_review->>'passed')::boolean, false) = true) THEN
+          v_verified := true; v_new_status := 'verified_resolved'; v_reason := 'canonical_see2it_evidence_row_verified';
+        ELSE
+          v_verified := false; v_new_status := 'acknowledged_unverified'; v_reason := 'see2it_evidence_stale_hash_mismatch_or_review_missing';
+        END IF;
+      ELSE
+        v_verified := false; v_new_status := 'acknowledged_unverified'; v_reason := 'see2it_evidence_not_found_for_task';
+      END IF;
     ELSE
-      v_verified := false; v_new_status := 'acknowledged_unverified'; v_reason := 'criteria_verification_incomplete_or_failed';
+      v_verified := false; v_new_status := 'acknowledged_unverified'; v_reason := 'canonical_record_id_or_see2it_evidence_id_required';
     END IF;
+
   ELSIF v_kind = 'dependency_cleared' THEN
     IF v_int.task_id IS NOT NULL THEN
       SELECT count(*)::integer INTO v_unmet_deps
-      FROM ns_commitment.dependencies d
-      JOIN ns_commitment.tasks dep ON dep.id = d.dependency_id AND dep.client_id = d.client_id
-      WHERE d.task_id = v_int.task_id AND d.client_id = p_client_id
-        AND dep.status NOT IN ('completed', 'accepted', 'done');
+      FROM ns_commitment.dependencies d JOIN ns_commitment.tasks dep ON dep.id = d.dependency_id AND dep.client_id = d.client_id
+      WHERE d.task_id = v_int.task_id AND d.client_id = p_client_id AND dep.status NOT IN ('completed', 'accepted', 'done');
     END IF;
-    IF v_unmet_deps = 0 OR length(coalesce(v_payload->>'owner_authorization_ref', '')) >= 8 THEN
-      v_verified := true; v_new_status := 'verified_resolved'; v_reason := 'dependencies_verified_clear_or_owner_authorized';
+    IF v_unmet_deps = 0 OR v_auth_rec_verified THEN
+      v_verified := true; v_new_status := 'verified_resolved'; v_reason := 'dependencies_verified_clear_or_canonical_owner_record';
     ELSE
-      v_verified := false; v_new_status := 'acknowledged_unverified'; v_reason := 'dependencies_still_unmet';
+      v_verified := false; v_new_status := 'acknowledged_unverified'; v_reason := 'dependencies_still_unmet_and_no_canonical_owner_record';
     END IF;
+
   ELSIF v_kind = 'owner_authorization' THEN
-    IF length(coalesce(v_payload->>'owner_authorization_ref', '')) >= 8 THEN
-      v_verified := true; v_new_status := 'verified_resolved'; v_reason := 'owner_authorization_reference_recorded';
+    IF v_auth_rec_verified THEN
+      v_verified := true; v_new_status := 'verified_resolved'; v_reason := 'canonical_governing_owner_record_verified';
     ELSE
-      v_verified := false; v_new_status := 'acknowledged_unverified'; v_reason := 'owner_authorization_reference_missing';
+      v_verified := false; v_new_status := 'acknowledged_unverified'; v_reason := 'canonical_governing_owner_record_required';
     END IF;
   ELSE
     RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'unsupported_verification_evidence_kind';
@@ -964,9 +1174,11 @@ BEGIN
       verification_evidence = jsonb_build_object(
         'request_id', p_request_id, 'evidence_kind', v_kind, 'reason', v_reason,
         'rationale', nullif(btrim(coalesce(p_rationale, '')), ''),
-        'payload', v_payload, 'cognitive_verify', v_cog_ver, 'checked_at', now()
+        'verified_owner_record_id', CASE WHEN v_auth_rec_verified THEN v_auth_rec_id ELSE NULL END,
+        'verified_see2it_evidence_id', CASE WHEN v_ev_row.id IS NOT NULL AND v_verified THEN v_ev_row.id ELSE NULL END,
+        'cognitive_verify', v_cog_ver, 'checked_at', now()
       ),
-      verified_by_record_id = CASE WHEN v_verified THEN coalesce(p_record_id, verified_by_record_id) ELSE verified_by_record_id END,
+      verified_by_record_id = CASE WHEN v_verified THEN coalesce(p_record_id, v_auth_rec_id, verified_by_record_id) ELSE verified_by_record_id END,
       verified_at = CASE WHEN v_verified THEN now() ELSE verified_at END,
       updated_at = now()
   WHERE id = v_int.id RETURNING * INTO v_int;
@@ -1042,6 +1254,7 @@ BEGIN
     'binding_id', b.id, 'provider_name', b.provider_name, 'host_slug', b.host_slug,
     'conversation_key', b.conversation_key, 'project_key', b.project_key,
     'working_session_id', b.working_session_id, 'session_number', b.session_number,
+    'origin_verified', b.working_session_id IS NOT NULL,
     'enforcement_capability', b.enforcement_capability, 'status', b.status,
     'consultation_count', b.consultation_count, 'last_consulted_at', b.last_consulted_at,
     'last_consulted_version', b.last_consulted_version, 'updated_at', b.updated_at
@@ -1118,7 +1331,8 @@ BEGIN
     ),
     'epistemic_guarantees', jsonb_build_object(
       'durable_server_state', true, 'probabilistic_never_enforced', true,
-      'acknowledgment_is_not_verification', true, 'provider_calls', 0, 'nuu', 0
+      'acknowledgment_is_not_verification', true, 'server_authenticated_evidence_only', true,
+      'provider_calls', 0, 'nuu', 0
     )
   );
 END;
