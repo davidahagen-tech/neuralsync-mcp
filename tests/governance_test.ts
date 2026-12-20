@@ -2,7 +2,7 @@
 // Covers: R2 11 deterministic criteria (incl. film-incident source_revision_equals),
 //         R3 ContrAgent DFA ordering + cycle rejection + obligations-owed closeout,
 //         Anti-sycophancy acknowledgment rejection, R5 OTel redaction/off-by-default,
-//         MCP dispatch & secret filtering.
+//         MCP dispatch & secret filtering, per-host Companion attribution & CIE signals.
 
 import assertStrict from "node:assert/strict";
 import {
@@ -444,8 +444,26 @@ Deno.test("4-AI Companion, AI Effectiveness & CIE Adapter: honest platform label
         governing_record_ids: ["8e6c3358-0000-4000-8000-000000000001"],
         verified_by_record_id: "fb9221de-e1a3-4093-b48a-6953f8364202",
         verified_at: "2026-12-20T02:09:00Z",
-        attribution: { provider_name: "Google Antigravity" },
+        attribution: {
+          provider_name: "Google Antigravity",
+          conversation_key: "a619e506-1090-4904-86de-37cb317e6e06",
+        },
         created_at: "2026-12-20T02:01:00Z",
+      },
+      {
+        intervention_id: "int-codex-consult",
+        deviation_class: "contract_or_version_mismatch",
+        enforcement_class: "SURFACED_GUIDANCE",
+        severity: "high",
+        obligation_status: "verified_resolved",
+        governing_record_ids: [],
+        verified_by_record_id: null,
+        verified_at: "2026-12-20T02:09:15Z",
+        attribution: {
+          provider_name: "Codex",
+          conversation_key: "01a28f90-d357-7562-b266-150cacc05b0b",
+        },
+        created_at: "2026-12-20T02:01:30Z",
       },
       {
         intervention_id: "int-2",
@@ -456,16 +474,19 @@ Deno.test("4-AI Companion, AI Effectiveness & CIE Adapter: honest platform label
         governing_record_ids: [],
         verified_by_record_id: null,
         verified_at: null,
-        attribution: { provider_name: "ChatGPT" },
+        attribution: {
+          provider_name: "ChatGPT",
+          conversation_key: "https://chatgpt.com/c/6945-test",
+        },
         created_at: "2026-12-20T02:02:00Z",
       },
     ],
     ai_effectiveness_feed: {
       deduplicated: true,
-      incident_count: 1,
+      incident_count: 2,
       unresolved_high_severity: 0,
       recurring_incidents: 0,
-      verified_corrections: 1,
+      verified_corrections: 2,
       dismissed_legitimate: 1,
       recovery_recommendation: "none",
       never_penalizes_infra_errors: true,
@@ -479,6 +500,15 @@ Deno.test("4-AI Companion, AI Effectiveness & CIE Adapter: honest platform label
           recurrence_count: 1,
           intervention_id: "int-1",
           updated_at: "2026-12-20T02:09:00Z",
+        },
+        {
+          incident_key: "inc-codex-0000000000000000000",
+          factor: "instruction_adherence",
+          outcome: "corrected",
+          severity: "high",
+          recurrence_count: 1,
+          intervention_id: "int-codex-consult",
+          updated_at: "2026-12-20T02:09:15Z",
         },
         {
           incident_key: "inc-dismissed-000000000000000",
@@ -499,19 +529,28 @@ Deno.test("4-AI Companion, AI Effectiveness & CIE Adapter: honest platform label
   assertStrict.equal(proj.host_rows[3].honest_delivery_label, "Unbound (read-only / ordinary chat only)");
   assertStrict.equal(proj.conduct.level, "green");
   assertStrict.equal(proj.conduct.label, "Corrected");
-  // Dismissed legitimate reasoning excluded from negative Effectiveness evidence
-  assertStrict.equal(proj.effectiveness_evidence.length, 1);
+  // Dismissed legitimate reasoning excluded from negative Effectiveness evidence;
+  // per-host conversation attribution preserved (Codex NOT collapsed onto Antigravity!)
+  assertStrict.equal(proj.effectiveness_evidence.length, 2);
   assertStrict.equal(proj.effectiveness_evidence[0].kind, "requirement");
   assertStrict.equal(proj.effectiveness_evidence[0].outcome, "passed");
   assertStrict.equal(proj.effectiveness_evidence[0].factor, "instruction");
   assertStrict.equal(proj.effectiveness_evidence[0].source, "verified-receipt");
   assertStrict.equal(proj.effectiveness_evidence[0].receiptId, "int-1");
+  assertStrict.equal(proj.effectiveness_evidence[0].conversation, "a619e506-1090-4904-86de-37cb317e6e06");
+  assertStrict.equal(proj.effectiveness_evidence[1].receiptId, "int-codex-consult");
+  assertStrict.equal(proj.effectiveness_evidence[1].conversation, "01a28f90-d357-7562-b266-150cacc05b0b");
   // Realtime subscription plan is tenant-scoped and covers all 3 durable tables
   assertStrict.equal(proj.realtime_subscription.channel, "ns-governance:viralbrain:persistent-memory");
   assertStrict.equal(proj.realtime_subscription.filter, "client_id=eq.viralbrain");
   assertStrict.equal(proj.realtime_subscription.tables.length, 3);
-  // CIE signals ONLY include verified_resolved with verified_by_record_id (int-2 ack excluded!)
-  assertStrict.equal(proj.cie_qualified_signals.length, 1);
+  // CIE signals include both preserved_record and server_authenticated_state verified_resolved (int-2 ack excluded!)
+  assertStrict.equal(proj.cie_qualified_signals.length, 2);
   assertStrict.equal(proj.cie_qualified_signals[0].intervention_id, "int-1");
+  assertStrict.equal(proj.cie_qualified_signals[0].verification_basis, "preserved_record");
   assertStrict.equal(proj.cie_qualified_signals[0].learning_credit, "none");
+  assertStrict.equal(proj.cie_qualified_signals[1].intervention_id, "int-codex-consult");
+  assertStrict.equal(proj.cie_qualified_signals[1].verification_basis, "server_authenticated_state");
+  assertStrict.equal(proj.cie_qualified_signals[1].conversation_key, "01a28f90-d357-7562-b266-150cacc05b0b");
+  assertStrict.equal(proj.cie_qualified_signals[1].learning_credit, "none");
 });
