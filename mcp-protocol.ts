@@ -37,6 +37,7 @@ import { RESULT_RESOURCE, resultResourceContents } from "./result-view.ts";
 //   No transport, CORS, SSE, session or well-known behaviour was touched.
 
 import { ALL_TOOLS_SCHEMA, MemoryToolHandler } from "./memory-tools.ts";
+import { callGovernance, GOVERNANCE_TOOLS_SCHEMA } from "./governance-tools.ts";
 import {
   authenticateMCPRequest,
   bindToolArguments,
@@ -48,6 +49,17 @@ import { oauthConsentResponse } from "./oauth-consent.ts";
 import { passwordRecoveryResponse } from "./password-recovery.ts";
 import { companionConnectResponse } from "./companion-connect.ts";
 import { companionAfterCheckpoint } from "./browser-companion.ts";
+
+const GOVERNANCE_TOOL_NAMES = new Set([
+  "governance_check",
+  "governance_verify_correction",
+  "governance_status",
+]);
+
+const SERVER_TOOLS_SCHEMA = [
+  ...ALL_TOOLS_SCHEMA,
+  ...GOVERNANCE_TOOLS_SCHEMA,
+];
 
 export interface MCPRequest {
   jsonrpc: string;
@@ -280,7 +292,7 @@ export class MCPServer {
       jsonrpc: "2.0",
       id: request.id,
       result: {
-        tools: ALL_TOOLS_SCHEMA,
+        tools: SERVER_TOOLS_SCHEMA,
       },
     };
   }
@@ -301,10 +313,12 @@ export class MCPServer {
       const boundArgs = principal
         ? bindToolArguments(name, args || {}, principal)
         : (args || {});
-      const result = await this.toolHandler.handleToolCall({
-        name,
-        arguments: boundArgs,
-      });
+      const result = GOVERNANCE_TOOL_NAMES.has(name)
+        ? await callGovernance(name, boundArgs)
+        : await this.toolHandler.handleToolCall({
+          name,
+          arguments: boundArgs,
+        });
       const companion = !result.isError && ['continuity_checkpoint','continuity_update'].includes(name)
         ? await companionAfterCheckpoint(boundArgs) : {content:[]};
       return {
@@ -314,7 +328,7 @@ export class MCPServer {
           content: [
             ...result.content,
             ...companion.content,
-            ...(name.startsWith("continuity_")
+            ...(name.startsWith("continuity_") || name.startsWith("governance_")
               ? []
               : await assignmentIndication(name, boundArgs, principal)),
           ],
@@ -474,7 +488,7 @@ export class MCPServer {
         JSON.stringify(
           {
             server: this.serverInfo,
-            tools: ALL_TOOLS_SCHEMA,
+            tools: SERVER_TOOLS_SCHEMA,
             status: "ready",
             protocol: "MCP 2024-11-05",
             transport: "streamable-http",
