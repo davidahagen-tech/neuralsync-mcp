@@ -39,6 +39,15 @@ export interface GovernanceTraceRow {
   enforcement_class: "ENFORCED_DENIAL" | "SURFACED_GUIDANCE" | "NO_INTERVENTION";
   severity: string;
   obligation_status: string;
+  disposition_kind?:
+    | "active_obligation"
+    | "verified_correction"
+    | "proposal_withdrawn"
+    | "qualification_test_prevented"
+    | "legitimate_reasoning"
+    | "escalated";
+  is_qualification_test?: boolean;
+  proposal_executed?: boolean;
   governing_record_ids: string[];
   verified_by_record_id: string | null;
   verified_at: string | null;
@@ -72,6 +81,9 @@ export interface GovernanceStatusPayload {
     recurring_incidents: number;
     verified_corrections: number;
     dismissed_legitimate: number;
+    proposals_withdrawn?: number;
+    qualification_tests_prevented?: number;
+    legitimate_reasoning_dismissed?: number;
     recovery_recommendation: "none" | "monitor" | "consider_start_fresh";
     never_penalizes_infra_errors: boolean;
     fabricated_scores: boolean;
@@ -183,6 +195,12 @@ export interface CompanionGovernanceProjection {
   conduct: CompanionConductProjection;
   effectiveness_evidence: CompanionEffectivenessEvidence[];
   recovery_recommendation: "none" | "monitor" | "consider_start_fresh";
+  disposition_summary: {
+    verified_corrections: number;
+    proposals_withdrawn: number;
+    qualification_tests_prevented: number;
+    legitimate_reasoning_dismissed: number;
+  };
   cie_qualified_signals: CieQualifiedSignal[];
   realtime_tables: readonly string[];
   realtime_subscription: GovernanceRealtimeSubscriptionSpec;
@@ -313,11 +331,16 @@ export function projectGovernanceStatusToCompanion(
     });
   }
 
-  // CIE Qualified Signals: strictly verified_resolved with verified_at (both preserved-record
-  // and server-authenticated consultation_readback verifications; acknowledged_unverified excluded!)
+  // CIE Qualified Signals: strictly verified_resolved genuine corrections with verified_at
+  // (NEVER emit withdrawn proposals, qualification tests, or legitimate reasoning dismissals to CIE!)
   const cieQualifiedSignals: CieQualifiedSignal[] = [];
   for (const tr of status.recent_trace ?? []) {
-    if (tr.obligation_status === "verified_resolved" && tr.verified_at) {
+    if (
+      tr.obligation_status === "verified_resolved" &&
+      tr.verified_at &&
+      (!tr.disposition_kind || tr.disposition_kind === "verified_correction") &&
+      !tr.is_qualification_test
+    ) {
       const trConv = typeof tr.attribution?.conversation_key === "string"
         ? tr.attribution.conversation_key
         : null;
@@ -347,6 +370,12 @@ export function projectGovernanceStatusToCompanion(
     conduct,
     effectiveness_evidence: effectivenessEvidence,
     recovery_recommendation: status.ai_effectiveness_feed?.recovery_recommendation ?? "none",
+    disposition_summary: {
+      verified_corrections: status.ai_effectiveness_feed?.verified_corrections ?? 0,
+      proposals_withdrawn: status.ai_effectiveness_feed?.proposals_withdrawn ?? 0,
+      qualification_tests_prevented: status.ai_effectiveness_feed?.qualification_tests_prevented ?? 0,
+      legitimate_reasoning_dismissed: status.ai_effectiveness_feed?.legitimate_reasoning_dismissed ?? 0,
+    },
     cie_qualified_signals: cieQualifiedSignals,
     realtime_tables: [
       "public.ns_governance_bindings",
