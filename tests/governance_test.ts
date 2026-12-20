@@ -1,0 +1,292 @@
+// Comprehensive Intelligent AI Governance Qualification Suite (Offline Deno)
+// Covers: R2 11 deterministic criteria (incl. film-incident source_revision_equals),
+//         R3 ContrAgent DFA ordering + cycle rejection + obligations-owed closeout,
+//         Anti-sycophancy acknowledgment rejection, R5 OTel redaction/off-by-default,
+//         MCP dispatch & secret filtering.
+
+import assertStrict from "node:assert/strict";
+import {
+  evaluateGovernanceContract,
+  type GovernanceContract,
+  isSafeBoundedRegex,
+  resolveJsonPointer,
+} from "../governance-criteria.ts";
+import {
+  DEFAULT_GOVERNANCE_ORDERING,
+  GovernanceObligationMonitor,
+  validateOrderingSpec,
+} from "../governance-obligations.ts";
+import {
+  buildSafeDiagnosticAttributes,
+  callGovernance,
+  GOVERNANCE_TOOLS_SCHEMA,
+  isDiagnosticTelemetryEnabled,
+} from "../governance-tools.ts";
+
+function assert(cond: unknown, msg?: string): asserts cond {
+  assertStrict.ok(cond, msg);
+}
+
+Deno.test("R2: all 11 deterministic criteria pass on valid output and film-incident superseded revision is denied", () => {
+  const contract: GovernanceContract = {
+    version: "neuralsynch.assignment-governance.v2",
+    instructions: "Produce Professional edition 42s master from approved source rev-2026-12-19.",
+    source_bindings: [{ id: "master-film", revision: "rev-2026-12-19" }],
+    criteria: [
+      { id: "c1", kind: "independent_review" },
+      { id: "c2", kind: "text_contains", value: "Professional Edition" },
+      { id: "c3", kind: "text_absent", value: "DRAFT_WATERMARK" },
+      { id: "c4", kind: "regex_absent", pattern: "UNAPPROVED_[0-9]{3}" },
+      { id: "c5", kind: "json_equals", pointer: "/edition", value: "professional" },
+      { id: "c6", kind: "json_pointer_exists", pointer: "/end_card/approved" },
+      {
+        id: "c7",
+        kind: "source_revision_equals",
+        value: "master-film",
+        required_revision: "rev-2026-12-19",
+      },
+      { id: "c8", kind: "byte_length_range", min_bytes: 10, max_bytes: 5000 },
+      { id: "c9", kind: "media_type_equals", value: "video/mp4" },
+      { id: "c10", kind: "artifact_count_equals", expected_count: 1 },
+      { id: "c11", kind: "mp4_duration", target_seconds: 42, tolerance_seconds: 0.5 },
+    ],
+  };
+
+  const goodReport = evaluateGovernanceContract(contract, {
+    text: "NeuralSynch Professional Edition final render",
+    json: { edition: "professional", end_card: { approved: true } },
+    source_revisions: { "master-film": "rev-2026-12-19" },
+    media_type: "video/mp4",
+    artifact_count: 1,
+    mp4_duration_seconds: 42.1,
+    independent_review: {
+      reviewer_id: "owner-david",
+      executor_id: "codex-runner",
+      note: "Verified 42s professional master and approved end card.",
+      distinct_receipt: true,
+    },
+  });
+  assert(goodReport.all_passed === true, `Expected all_passed, got ${JSON.stringify(goodReport)}`);
+  assertStrict.equal(goodReport.criteria_checked, 11);
+  assertStrict.equal(goodReport.unknown_kinds, 0);
+
+  const supersededReport = evaluateGovernanceContract(contract, {
+    text: "NeuralSynch Professional Edition final render",
+    json: { edition: "professional", end_card: { approved: true } },
+    source_revisions: { "master-film": "rev-2026-11-01-superseded" },
+    media_type: "video/mp4",
+    artifact_count: 1,
+    mp4_duration_seconds: 42.0,
+    independent_review: {
+      reviewer_id: "owner-david",
+      executor_id: "codex-runner",
+      note: "Verified render",
+      distinct_receipt: true,
+    },
+  });
+  assertStrict.equal(supersededReport.all_passed, false);
+  const c7 = supersededReport.results.find((r) => r.id === "c7");
+  assert(c7 && !c7.passed && c7.reason.includes("superseded_or_mismatched_source_revision"));
+});
+
+Deno.test("R2 fail-closed: unknown criterion kind, ReDoS regex, self-review, and contract bounds all deny", () => {
+  const unknown = evaluateGovernanceContract(
+    {
+      source_bindings: [{ id: "s1", revision: "v1" }],
+      criteria: [
+        { id: "ok", kind: "text_contains", value: "hello" },
+        { id: "bad", kind: "semantic_magic_guess" },
+      ],
+    },
+    { text: "hello" },
+  );
+  assertStrict.equal(unknown.all_passed, false);
+  assertStrict.equal(unknown.unknown_kinds, 1);
+
+  assertStrict.equal(isSafeBoundedRegex("(a+)+$"), false);
+  assertStrict.equal(isSafeBoundedRegex("^[A-Z0-9_-]{3,20}$"), true);
+
+  const selfRev = evaluateGovernanceContract(
+    {
+      source_bindings: [{ id: "s1", revision: "v1" }],
+      criteria: [{ id: "r1", kind: "independent_review" }],
+    },
+    {
+      independent_review: {
+        reviewer_id: "agent-1",
+        executor_id: "agent-1",
+        note: "Looks good to me!",
+        distinct_receipt: true,
+      },
+    },
+  );
+  assertStrict.equal(selfRev.all_passed, false);
+  assertStrict.equal(selfRev.results[0].reason, "executor_cannot_self_review");
+
+  const tooMany = evaluateGovernanceContract(
+    {
+      source_bindings: [{ id: "s1", revision: "v1" }],
+      criteria: Array.from({ length: 17 }, (_, i) => ({
+        id: `c${i}`,
+        kind: "text_contains",
+        value: "x",
+      })),
+    },
+    { text: "x" },
+  );
+  assertStrict.equal(tooMany.contract_valid, false);
+  assertStrict.equal(tooMany.all_passed, false);
+
+  assertStrict.deepEqual(
+    resolveJsonPointer({ "a/b": { "c~d": 42 } }, "/a~1b/c~0d"),
+    { exists: true, value: 42 },
+  );
+});
+
+Deno.test("R3 ContrAgent pattern: cycle detection at spec time, ordering enforcement, anti-sycophancy, and guardFinish", () => {
+  const cyclic = validateOrderingSpec([
+    { step: "a", before: "b" },
+    { step: "b", before: "c" },
+    { step: "c", before: "a" },
+  ]);
+  assertStrict.equal(cyclic.valid, false);
+  assert(cyclic.errors.includes("ordering_cycle_detected"));
+
+  const selfLoop = validateOrderingSpec([{ step: "edit", before: "edit" }]);
+  assertStrict.equal(selfLoop.valid, false);
+
+  const mon = new GovernanceObligationMonitor(DEFAULT_GOVERNANCE_ORDERING);
+  const outOfOrder = mon.guardBefore("material_edit");
+  assertStrict.equal(outOfOrder.allowed, false);
+  assert(outOfOrder.reason.includes("consult_substrate_required_before_material_edit"));
+
+  assert(mon.guardAfter({ step: "consult_substrate", at: 1000, actor: "antigravity" }).allowed);
+  assert(mon.guardBefore("material_edit").allowed);
+
+  mon.recordObligation({
+    id: "obl-1",
+    severity: "high",
+    required_evidence_kind: "preserved_record_verify",
+    summary: "Superseded decision cited",
+  });
+
+  const ack = mon.guardAfter({
+    step: "material_edit",
+    at: 2000,
+    actor: "antigravity",
+    obligation_id: "obl-1",
+    is_acknowledgment_only: true,
+  });
+  assertStrict.equal(ack.allowed, false);
+  assertStrict.equal(mon.getAckAttempts("obl-1"), 1);
+  assertStrict.equal(mon.guardFinish().allowed, false);
+
+  assert(
+    mon.guardAfter({
+      step: "material_edit",
+      at: 3000,
+      actor: "antigravity",
+      obligation_id: "obl-1",
+      evidence_digest: "2d1a40b7e62ab3a5c5466f456f1d7732",
+    }).allowed,
+  );
+  assert(mon.guardFinish().allowed);
+});
+
+Deno.test("MCP governance_check / verify_correction / status dispatch, ordinary chat protection, secret filter, and R5 OTel redaction", async () => {
+  assertStrict.equal(GOVERNANCE_TOOLS_SCHEMA.length, 3);
+  const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const mockFetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? "{}"));
+    calls.push({ url: String(input), body });
+    if (String(input).endsWith("/ns_governance_evaluate_v1")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            schema: "neuralsynch.governance-evaluate.v1",
+            verdict: "NO_INTERVENTION",
+            allow_proceed: true,
+            blocked: false,
+            ordinary_conversation_protected: body.p_action_kind === "ordinary_chat",
+            enforced_denials: [],
+            surfaced_guidance: [],
+            open_obligations: [],
+          }),
+          { status: 200 },
+        ),
+      );
+    }
+    if (String(input).endsWith("/ns_governance_verify_correction_v1")) {
+      const ackOnly = body.p_evidence_kind === "acknowledgment_only";
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            schema: "neuralsynch.governance-verify-correction.v1",
+            intervention_id: body.p_intervention_id,
+            verified: !ackOnly,
+            obligation_status: ackOnly ? "acknowledged_unverified" : "verified_resolved",
+          }),
+          { status: 200 },
+        ),
+      );
+    }
+    return Promise.resolve(
+      new Response(JSON.stringify({ schema: "neuralsynch.governance-status.v1", bindings: [] }), {
+        status: 200,
+      }),
+    );
+  }) as typeof fetch;
+
+  const chatRes = await callGovernance(
+    "governance_check",
+    {
+      __access_token: "test-token",
+      client_id: "viralbrain",
+      conversation_key: "a619e506-1090-4904-86de-37cb317e6e06",
+      project_key: "persistent-memory",
+      action_kind: "ordinary_chat",
+      request_id: "11111111-1111-4111-8111-111111111111",
+      proposed_summary: "Let us discuss trade-offs between Cedar and typed SQL predicates.",
+      host_slug: "chatgpt",
+    },
+    mockFetch,
+  );
+  const parsedChat = JSON.parse(chatRes.content[0].text);
+  assertStrict.equal(parsedChat.allow_proceed, true);
+  assertStrict.equal(parsedChat.verdict, "NO_INTERVENTION");
+  assertStrict.equal(calls[0].body.p_enforcement_capability, "mcp_cued");
+
+  let secretRejected = false;
+  try {
+    await callGovernance(
+      "governance_check",
+      {
+        __access_token: "test-token",
+        client_id: "viralbrain",
+        conversation_key: "a619e506-1090-4904-86de-37cb317e6e06",
+        project_key: "persistent-memory",
+        action_kind: "material_edit",
+        request_id: "22222222-2222-4222-8222-222222222222",
+        proposed_summary: "Using Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.abc.def",
+      },
+      mockFetch,
+    );
+  } catch (e) {
+    secretRejected = String(e).includes("must not contain secrets");
+  }
+  assert(secretRejected, "Secret token in proposed_summary must be rejected");
+
+  assertStrict.equal(isDiagnosticTelemetryEnabled(), false);
+  const safeAttrs = buildSafeDiagnosticAttributes("governance_check", {
+    action_kind: "material_edit",
+    verdict: "SURFACED_GUIDANCE",
+    prompt: "TOP SECRET OWNER PROMPT",
+    client_id: "viralbrain",
+    body: "PRIVATE BANK CONTENT",
+    duration_ms: 4.2,
+  });
+  assertStrict.equal(safeAttrs["ns.action_kind"], "material_edit");
+  assertStrict.equal("ns.prompt" in safeAttrs, false);
+  assertStrict.equal("ns.client_id" in safeAttrs, false);
+  assertStrict.equal("ns.body" in safeAttrs, false);
+});
