@@ -18,6 +18,10 @@ import {
   GovernanceObligationMonitor,
   type OrderingRule,
 } from "./governance-obligations.ts";
+import {
+  type GovernanceStatusPayload,
+  projectGovernanceStatusToCompanion,
+} from "./governance-companion-adapter.ts";
 
 export interface GovernanceToolResult {
   content: Array<{ type: "text"; text: string }>;
@@ -30,7 +34,6 @@ const PROJECT_KEY_RE = /^[a-z0-9][a-z0-9-]{2,79}$/;
 const SECRET_RE =
   /(sk-[a-z0-9_-]{16,}|Bearer\s+[a-z0-9._-]{12,}|-----BEGIN.*PRIVATE KEY|eyJ[a-z0-9_-]{15,}\.[a-z0-9_-]+\.)/i;
 
-// Honest per-platform enforcement capabilities (never claim compulsory browser interception).
 export const HOST_ENFORCEMENT_CAPABILITIES: Record<
   string,
   "server_mediated" | "hook_enforced" | "mcp_cued"
@@ -44,7 +47,6 @@ export const HOST_ENFORCEMENT_CAPABILITIES: Record<
   "claude": "mcp_cued",
 };
 
-// Machine-checked RPC parameter contracts (Pact-style CI guard closing I-6 PGRST202 drift).
 export const GOVERNANCE_RPC_CONTRACTS = {
   ns_governance_bind_v1: [
     "p_client_id",
@@ -93,7 +95,6 @@ export const GOVERNANCE_RPC_CONTRACTS = {
   ],
 } as const;
 
-// R5: Privacy-preserving diagnostic span attribute redaction (export OFF by default).
 export function buildSafeDiagnosticAttributes(
   tool: string,
   meta: Record<string, unknown>,
@@ -242,7 +243,7 @@ export const GOVERNANCE_TOOLS_SCHEMA = [
   {
     name: "governance_status",
     description:
-      "Retrieve server-held durable NeuralSynch Governance bindings, open obligations owed, recent attributable deviation-to-verification traces, and the deduplicated AI Effectiveness evidence feed (frequency, severity, recurrence, verified corrections, recovery recommendation), or revoke an explicit binding via revoke_binding_id. Zero paid inference, zero NUU.",
+      "Retrieve server-held durable NeuralSynch Governance bindings, open obligations owed, recent attributable deviation-to-verification traces, Companion / AI Effectiveness / CIE projection, and tenant-scoped Realtime plan, or revoke an explicit binding via revoke_binding_id. Zero paid inference, zero NUU.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -413,7 +414,6 @@ export async function callGovernance(
       ? args.enforcement_capability
       : (hostSlug ? HOST_ENFORCEMENT_CAPABILITIES[hostSlug] ?? "mcp_cued" : "mcp_cued");
 
-    // Optional explicit consultation registration before evaluation
     if (args.record_consultation === true) {
       const bindRes = await callSupabaseRpc(
         "ns_governance_bind_v1",
@@ -437,7 +437,6 @@ export async function callGovernance(
       }
     }
 
-    // Optional deterministic local contract criteria evaluation (microsecond resident check)
     let criteriaReport = null;
     if (args.contract && typeof args.contract === "object") {
       criteriaReport = evaluateGovernanceContract(
@@ -446,7 +445,6 @@ export async function callGovernance(
       );
     }
 
-    // Optional ContrAgent-pattern declarative ordering check (microsecond resident check)
     let orderingCheck = null;
     if (Array.isArray(args.ordering_rules) || Array.isArray(args.completed_steps)) {
       const rules = (Array.isArray(args.ordering_rules) && args.ordering_rules.length > 0
@@ -598,7 +596,20 @@ export async function callGovernance(
     if (!res.ok) {
       return { content: [{ type: "text", text: res.text }], isError: true };
     }
-    return { content: [{ type: "text", text: res.text }] };
+    const parsed = JSON.parse(res.text) as GovernanceStatusPayload;
+    const companionProjection = parsed?.schema === "neuralsynch.governance-status.v1"
+      ? projectGovernanceStatusToCompanion(parsed)
+      : null;
+    return {
+      content: [{
+        type: "text",
+        text: JSON.stringify(
+          companionProjection ? { ...parsed, companion_projection: companionProjection } : parsed,
+          null,
+          2,
+        ),
+      }],
+    };
   }
 
   throw new Error(`Unknown governance tool: ${name}`);
