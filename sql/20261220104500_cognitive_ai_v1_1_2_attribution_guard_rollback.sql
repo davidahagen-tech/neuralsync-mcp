@@ -1,0 +1,6 @@
+-- NeuralSynch Cognitive AI v1.1.2 Exact Rollback (restores v1.1 ns_cognitive_preserve_v1 & ns_cognitive_verify_v1)
+-- See2It: 2972b3e9-b185-4351-bc62-80a27f6c68bf (Antigravity)
+-- Exact restore of v1.1 SQL functions from sql/20261219235500_cognitive_ai_integration_v1.sql (commit 0d14835eaf).
+-- To roll back v1.1.2 cleanly, re-apply CREATE OR REPLACE FUNCTION public.ns_cognitive_preserve_v1 and
+-- public.ns_cognitive_verify_v1 from sql/20261219235500_cognitive_ai_integration_v1.sql (preserving REVOKE PUBLIC,anon / GRANT authenticated).
+-- Zero tables or data were altered by v1.1.2.
