@@ -1,0 +1,18 @@
+-- Guarded Rollback Reference for Governance Proposal Disposition & Continuity Lifecycle v1.1
+-- Restores prior v1.1.2 / v1.0 function definitions from pinned production hashes:
+--   ns_governance_evaluate_v1:             26861dca1e32a1cbf2c970f63a78882e
+--   ns_governance_verify_correction_v1:    7848420c9348d5476b8aea51818ae9de
+--   ns_governance_status_v1:               dc58ac607d935889230454e3e43dc6f9
+--   ns_continuity_assess_readiness_v1:     8c185c9f1f89c915fc59be36641f98c4
+--   ns_continuity_start_fresh_recover_v1:  1b8ab6a317d8d1ded0877af054470d39
+--   ns_continuity_reconcile_compaction_v1: 19ac4d79acd27fc1f2a357517ab58d7e
+--
+-- Note: Additive columns (`disposition_kind`, `is_qualification_test`, `proposal_executed`)
+-- on public.ns_governance_interventions have safe defaults and are 100% backward-compatible
+-- with prior function revisions. Re-apply prior CREATE OR REPLACE definitions from commits
+-- 6774d208 / d6f40a93 without dropping columns to preserve audit history, or explicitly run
+-- the column drops below ONLY under Owner-approved destructive rollback:
+--
+-- ALTER TABLE public.ns_governance_interventions DROP COLUMN IF EXISTS proposal_executed;
+-- ALTER TABLE public.ns_governance_interventions DROP COLUMN IF EXISTS is_qualification_test;
+-- ALTER TABLE public.ns_governance_interventions DROP COLUMN IF EXISTS disposition_kind;
