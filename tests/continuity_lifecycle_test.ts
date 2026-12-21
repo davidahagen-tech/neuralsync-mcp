@@ -32,6 +32,7 @@ Deno.test("Companion Continuity Projection: separates sufficient, preserve_missi
       session_number: 679,
       origin_verified: true,
       origin_exclusive: true,
+      model_recovery_verified: true,
     },
     working_state: { version: 879, sha256: "a".repeat(64), status: "active" },
     governance_gate: { open_high_severity_obligations: 0 },
@@ -58,13 +59,22 @@ Deno.test("Companion Continuity Projection: separates sufficient, preserve_missi
         status: "recovered",
         transition_mode: "assisted",
         source_provider: "ChatGPT",
+        source_oauth_client_id: "2d05bc1c-bd7a-4c6c-b142-787a49b2f48f",
+        source_conversation_key: "https://chatgpt.com/c/6b26c7d9-f9d4-83e9-8957-6a6d1a0092fd",
         destination_provider: "Google Antigravity",
+        destination_oauth_client_id: "88bfe68c-2f42-4558-8700-b31d823a5002",
+        destination_conversation_key: "a619e506-1090-4904-86de-37cb317e6e06",
         source_checkpoint_version: 878,
         model_recovery_verified: true,
+        matches_current_origin_destination: true,
         created_at: "2026-12-20T15:30:00Z",
         recovered_at: "2026-12-20T15:32:00Z",
       },
     ],
+    safeguards: {
+      automatic_transition_enabled: false,
+      model_recovery_verified: true,
+    },
   };
 
   const ready = projectContinuityReadinessToCompanion(base);
@@ -77,6 +87,7 @@ Deno.test("Companion Continuity Projection: separates sufficient, preserve_missi
   assertStrict.equal(ready.epistemic_stages.demonstrated_use_verified, false);
   assertStrict.equal(ready.effectiveness_evidence.length, 1);
   assertStrict.equal(ready.effectiveness_evidence[0].kind, "recovery");
+  assertStrict.equal(ready.effectiveness_evidence[0].conversation, "a619e506-1090-4904-86de-37cb317e6e06");
   assertStrict.equal(ready.realtime_subscription.tables.length, 2);
 
   const blocked = projectContinuityReadinessToCompanion({
@@ -103,10 +114,13 @@ Deno.test("Companion Continuity Projection: separates sufficient, preserve_missi
     ...base,
     readiness_status: "origin_unverified",
     ready_for_start_fresh: false,
-    origin: { ...base.origin, origin_verified: false },
+    origin: { ...base.origin, origin_verified: false, model_recovery_verified: false },
+    safeguards: { automatic_transition_enabled: false, model_recovery_verified: false },
   });
   assertStrict.equal(unbound.start_fresh_state, "unbound_origin");
   assertStrict.equal(unbound.start_fresh_button_enabled, false);
+  assertStrict.equal(unbound.epistemic_stages.model_recovery_verified, false);
+  assertStrict.equal(unbound.effectiveness_evidence.length, 0);
 });
 
 Deno.test("MCP continuity_readiness / continuity_start_fresh / continuity_reconcile dispatch, secret screening, and <=2400B UTF-8 hook clamp", async () => {
