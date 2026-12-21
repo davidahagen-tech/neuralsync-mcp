@@ -1,9 +1,9 @@
-// NeuralSynch Persistent AI Memory & Conversation Continuity — Companion & Effectiveness Adapter (v1.2)
-// Commission: See2It 767952d2-97a7-4a73-8cf8-39a5f026abe5 (Antigravity)
+// NeuralSynch Persistent AI Memory & Conversation Continuity — Companion & Effectiveness Adapter (v1.2.2)
+// Commission: See2It 767952d2-97a7-4a73-8cf8-39a5f026abe5 / b4d52cfa-6a80-4bfe-acec-5f56fe8a72c4 (Antigravity)
 // Bridges server-held durable ns_continuity_transitions & ns_continuity_compaction_events into:
 //   1. Companion Start Fresh Readiness & RecoveryPanel state (nativeTransition.ts & continuityVerification.ts compatible)
 //   2. Cross-host & cross-device capability visibility (ChatGPT, Codex, Claude, Antigravity; honest cloud vs desktop distinction)
-//   3. Deduplicated AI Effectiveness recovery / stale-decision evidence (zero fabricated scores)
+//   3. Deduplicated AI Effectiveness recovery / stale-decision evidence scoped strictly to the verified current destination (oauth_client_id, conversation_key) (zero fabricated scores; resolves d8170931 & 069695e2)
 //   4. Tenant-scoped supabase_realtime subscription plan
 // Preserves approved Companion artwork/UI unchanged; never conflates storage, recovery, or use.
 
@@ -28,6 +28,7 @@ export interface ContinuityReadinessPayload {
     session_number?: number | null;
     origin_verified?: boolean;
     origin_exclusive?: boolean;
+    model_recovery_verified?: boolean;
   };
   working_state?: {
     version?: number;
@@ -88,12 +89,21 @@ export interface ContinuityReadinessPayload {
     status: string;
     transition_mode: string;
     source_provider: string;
+    source_oauth_client_id?: string | null;
+    source_conversation_key?: string | null;
     destination_provider: string | null;
+    destination_oauth_client_id?: string | null;
+    destination_conversation_key?: string | null;
     source_checkpoint_version: number;
     model_recovery_verified: boolean;
+    matches_current_origin_destination?: boolean;
     created_at: string;
     recovered_at: string | null;
   }>;
+  safeguards?: {
+    automatic_transition_enabled?: boolean;
+    model_recovery_verified?: boolean;
+  };
   checked_at?: string;
 }
 
@@ -230,15 +240,44 @@ export function projectContinuityReadinessToCompanion(
     buttonEnabled = true;
   }
 
-  const recentRecovered = (readiness.recent_transitions ?? []).filter(
-    (t) => t.status === "recovered" && t.model_recovery_verified,
-  );
-  const currentConv = readiness.origin?.conversation_key ?? readiness.project_key;
+  const originVerified = Boolean(readiness.origin?.origin_verified);
+  const currentConv = typeof readiness.origin?.conversation_key === "string"
+    ? readiness.origin.conversation_key.trim()
+    : "";
+  const currentProviderId = typeof readiness.origin?.oauth_client_id === "string"
+    ? readiness.origin.oauth_client_id.trim()
+    : "";
+  const canAttributeRecovery =
+    originVerified &&
+    currentConv.length > 0 &&
+    currentProviderId.length > 0 &&
+    readiness.safeguards?.model_recovery_verified !== false &&
+    readiness.origin?.model_recovery_verified !== false;
+
+  const recentRecovered = canAttributeRecovery
+    ? (readiness.recent_transitions ?? []).filter((t) => {
+      const destConv = typeof t.destination_conversation_key === "string"
+        ? t.destination_conversation_key.trim()
+        : "";
+      const destProviderId = typeof t.destination_oauth_client_id === "string"
+        ? t.destination_oauth_client_id.trim()
+        : "";
+      return (
+        t.status === "recovered" &&
+        t.model_recovery_verified === true &&
+        destConv.length > 0 &&
+        destConv === currentConv &&
+        destProviderId.length > 0 &&
+        destProviderId === currentProviderId &&
+        t.matches_current_origin_destination !== false
+      );
+    })
+    : [];
 
   const effectivenessEvidence: CompanionContinuityProjection["effectiveness_evidence"] =
     recentRecovered.slice(0, 5).map((t) => ({
       id: `cont:recover:${t.transition_id.slice(0, 16)}`,
-      conversation: currentConv,
+      conversation: t.destination_conversation_key!.trim(),
       at: Date.parse(t.recovered_at ?? t.created_at) || Date.now(),
       kind: "recovery",
       outcome: "passed",
@@ -297,9 +336,9 @@ export function projectContinuityReadinessToCompanion(
       is_current_origin: Boolean(h.is_current_origin),
     })),
     epistemic_stages: {
-      authenticated_origin: Boolean(readiness.origin?.origin_verified),
+      authenticated_origin: originVerified,
       storage_sufficient: status === "sufficient",
-      model_recovery_verified: recentRecovered.length > 0,
+      model_recovery_verified: canAttributeRecovery && recentRecovered.length > 0,
       demonstrated_use_verified: false,
     },
     effectiveness_evidence: effectivenessEvidence,
