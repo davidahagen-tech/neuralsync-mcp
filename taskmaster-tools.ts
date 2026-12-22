@@ -74,7 +74,10 @@ export function validateConfirmationUtterance(utterance: unknown): string {
       "TASKMASTER_CONSENT_DENIED: Confirmation utterance must be between 2 and 1000 characters.",
     );
   }
-  if (/^["'>`“”]/.test(trimmed) || trimmed.includes("\n>")) {
+  if (
+    /^["'>`“”]/.test(trimmed) ||
+    trimmed.includes("\n>")
+  ) {
     throw new Error(
       "TASKMASTER_CONSENT_DENIED: Quoted text or transcript blocks cannot authorize saving assignments.",
     );
@@ -395,8 +398,12 @@ export async function callTaskmaster(
         },
         executor_routes: snapshot.executor_routes,
         summary_counts: audit.summary_counts,
+        launch_tier_counts: audit.launch_tier_counts,
+        administrative_dependency_reconciliation: audit.administrative_dependency_reconciliation,
+        segment_7_focus_tasks: audit.segment_7_focus_tasks,
         launch_critical_recommendations: audit.launch_critical_recommendations.slice(0, limit),
         duplicate_clusters: audit.duplicate_clusters,
+        preserved_future_blueprints: audit.preserved_future_blueprints,
         audited_tasks: filterExec(audit.audited_tasks),
         platform_canons_sha256: snapshot.platform_canons_sha256,
         read_only_guarantee: audit.read_only_guarantee,
@@ -489,6 +496,7 @@ export async function callTaskmaster(
       };
     }
 
+    // Default mode='next' or mode='open_view'
     const blockerCounts: Record<string, number> = {};
     for (const t of evalRes.evaluated) {
       for (const b of t.blockers) {
@@ -525,6 +533,7 @@ export async function callTaskmaster(
       active_in_progress: filterExec(evalRes.active_in_progress).slice(0, limit),
       blocked_or_attention: filterExec(evalRes.blocked_or_attention).slice(0, limit),
       awaiting_owner_acceptance: filterExec(evalRes.awaiting_owner_acceptance).slice(0, limit),
+      administrative_dependency_reconciliation: evalRes.administrative_dependency_reconciliation,
       pending_unacknowledged_deliveries: snapshot.pending_deliveries.slice(0, limit),
       pending_drafts: snapshot.pending_drafts,
       overlapping_task_warnings: overlaps.slice(0, 8),
@@ -579,6 +588,7 @@ export async function callTaskmaster(
       throw new Error("TASKMASTER_INVALID_INPUT: items must contain 1 to 5 tasks.");
     }
 
+    // If any item requests executor="auto" or omits executor_rationale, resolve deterministically from live routes!
     const needsAuto = rawItems.some((it) => {
       const obj = it as Record<string, unknown>;
       return (
