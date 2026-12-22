@@ -49,11 +49,6 @@ import {
   EFFECTIVENESS_TOOLS_SCHEMA,
 } from "./effectiveness-tools.ts";
 import {
-  callCie,
-  CIE_TOOL_NAMES,
-  CIE_TOOLS_SCHEMA,
-} from "./cie-tools.ts";
-import {
   authenticateMCPRequest,
   bindToolArguments,
   DEFAULT_SUPABASE_URL,
@@ -76,7 +71,6 @@ const SERVER_TOOLS_SCHEMA = [
   ...GOVERNANCE_TOOLS_SCHEMA,
   ...CONTINUITY_LIFECYCLE_TOOLS_SCHEMA,
   ...EFFECTIVENESS_TOOLS_SCHEMA,
-  ...CIE_TOOLS_SCHEMA,
 ];
 
 export interface MCPRequest {
@@ -337,8 +331,6 @@ export class MCPServer {
         ? await callContinuityLifecycle(name, boundArgs)
         : EFFECTIVENESS_TOOL_NAMES.has(name)
         ? await callEffectiveness(name, boundArgs)
-        : CIE_TOOL_NAMES.has(name)
-        ? await callCie(name, boundArgs)
         : await this.toolHandler.handleToolCall({
           name,
           arguments: boundArgs,
@@ -352,7 +344,7 @@ export class MCPServer {
           content: [
             ...result.content,
             ...companion.content,
-            ...(name.startsWith("continuity_") || name.startsWith("governance_") || name.startsWith("effectiveness_") || name.startsWith("cie_")
+            ...(name.startsWith("continuity_") || name.startsWith("governance_") || name.startsWith("effectiveness_")
               ? []
               : await assignmentIndication(name, boundArgs, principal)),
           ],
