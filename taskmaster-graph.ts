@@ -919,7 +919,7 @@ export function auditLedger(snapshot: TaskmasterSnapshot, nowIso?: string): {
         ? "Preserve Customer Service / Operational Reference blueprint; do NOT start engineering until after Segment 7 & explicit Owner activation."
         : "Keep deferred/held until Owner explicitly activates after Segment 7 / commercial gates.";
     } else if (
-      /\b(build your bank|feature #29|deno deploy shutdown|migrate neuralsynch mcp|revised subscription pricing|unapproved subscriber lockouts|prevent duplicate classifier expenditure)\b/.test(text)
+      /\b(build your bank|feature #29|deno deploy shutdown|migrate neuralsynch mcp|revised subscription pricing|unapproved subscriber lockouts|prevent duplicate classifier expenditure)\b/.test(ev.title.toLowerCase())
     ) {
       category = "open_launch_critical";
       launchTier = "genuine_post_segment7_launch_blocker";
