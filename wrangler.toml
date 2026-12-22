@@ -1,0 +1,34 @@
+# NeuralSynch MCP Server — Cloudflare Workers Migration Candidate (See2It 51e7a81d)
+# Preserves dual-runtime compatibility with existing Deno Deploy hosting until Owner authorizes cutover.
+# Do NOT commit secrets here; provision secrets via `wrangler secret put <NAME>`:
+#   - SUPABASE_PUBLISHABLE_KEY (or SUPABASE_ANON_KEY)
+#   - VOYAGE_API_KEY_NEURALSYNCH
+#   - ANTHROPIC_API_KEY
+#   - NEURALSYNC_CUSTODY_KEY
+#   - OTEL_EXPORTER_OTLP_ENDPOINT (optional)
+
+name = "neuralsync-mcp"
+main = "main.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+[observability]
+enabled = true
+
+[vars]
+SUPABASE_URL = "https://udafklielwqdppnagtwc.supabase.co"
+# Provider-neutral first-party endpoint (activated only upon Owner DNS/TLS cutover approval)
+MCP_RESOURCE_URL = "https://mcp.neuralsynch.ai/mcp"
+
+# Staging / isolated qualification environment (Owner-authorized nonproduction testing)
+[env.staging]
+name = "neuralsync-mcp-staging"
+
+[env.staging.vars]
+SUPABASE_URL = "https://ygonogordutcyjzftajk.supabase.co"
+MCP_RESOURCE_URL = "https://staging-mcp.neuralsynch.ai/mcp"
+
+# Production custom domain route (uncomment ONLY upon Owner production cutover approval):
+# [[routes]]
+# pattern = "mcp.neuralsynch.ai"
+# custom_domain = true
