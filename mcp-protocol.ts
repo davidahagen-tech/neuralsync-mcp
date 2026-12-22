@@ -54,6 +54,15 @@ import {
   CIE_TOOLS_SCHEMA,
 } from "./cie-tools.ts";
 import {
+  callTaskmaster,
+  TASKMASTER_TOOL_NAMES,
+  TASKMASTER_TOOLS_SCHEMA,
+} from "./taskmaster-tools.ts";
+import {
+  renderTaskmasterHtml,
+  TASKMASTER_RESOURCE,
+} from "./taskmaster-view.ts";
+import {
   authenticateMCPRequest,
   bindToolArguments,
   DEFAULT_SUPABASE_URL,
@@ -77,6 +86,7 @@ const SERVER_TOOLS_SCHEMA = [
   ...CONTINUITY_LIFECYCLE_TOOLS_SCHEMA,
   ...EFFECTIVENESS_TOOLS_SCHEMA,
   ...CIE_TOOLS_SCHEMA,
+  ...TASKMASTER_TOOLS_SCHEMA,
 ];
 
 export interface MCPRequest {
@@ -151,6 +161,7 @@ export class MCPServer {
                 RESULT_RESOURCE,
                 COMPANION_RESOURCE,
                 CONTINUITY_RESOURCE,
+                TASKMASTER_RESOURCE,
               ],
             },
           };
@@ -211,6 +222,19 @@ export class MCPServer {
             },
           };
         case "resources/read":
+          if (request.params?.uri === TASKMASTER_RESOURCE.uri) {
+            return {
+              jsonrpc: "2.0",
+              id: request.id,
+              result: {
+                contents: [{
+                  uri: TASKMASTER_RESOURCE.uri,
+                  mimeType: TASKMASTER_RESOURCE.mimeType,
+                  text: renderTaskmasterHtml(),
+                }],
+              },
+            };
+          }
           if (request.params?.uri === COMPANION_RESOURCE.uri) {
             return {
               jsonrpc: "2.0",
@@ -339,6 +363,8 @@ export class MCPServer {
         ? await callEffectiveness(name, boundArgs)
         : CIE_TOOL_NAMES.has(name)
         ? await callCie(name, boundArgs)
+        : TASKMASTER_TOOL_NAMES.has(name)
+        ? await callTaskmaster(name, boundArgs)
         : await this.toolHandler.handleToolCall({
           name,
           arguments: boundArgs,
@@ -352,7 +378,7 @@ export class MCPServer {
           content: [
             ...result.content,
             ...companion.content,
-            ...(name.startsWith("continuity_") || name.startsWith("governance_") || name.startsWith("effectiveness_") || name.startsWith("cie_")
+            ...(name.startsWith("continuity_") || name.startsWith("governance_") || name.startsWith("effectiveness_") || name.startsWith("cie_") || name.startsWith("taskmaster_")
               ? []
               : await assignmentIndication(name, boundArgs, principal)),
           ],
