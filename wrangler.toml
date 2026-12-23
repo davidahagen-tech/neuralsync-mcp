@@ -28,7 +28,12 @@ name = "neuralsync-mcp-staging"
 SUPABASE_URL = "https://ygonogordutcyjzftajk.supabase.co"
 MCP_RESOURCE_URL = "https://staging-mcp.neuralsynch.ai/mcp"
 
-# Production custom domain route (uncomment ONLY upon Owner production cutover approval):
-# [[routes]]
-# pattern = "mcp.neuralsynch.ai"
-# custom_domain = true
+[[env.staging.routes]]
+pattern = "staging-mcp.neuralsynch.ai"
+custom_domain = true
+
+# Production custom domain route (activated under Owner AUTH-4 authorization 2026-12-23;
+# legacy Deno Deploy https://neuralsync-mcp.davidahagen-tech.deno.net remains live for blue/green rollback)
+[[routes]]
+pattern = "mcp.neuralsynch.ai"
+custom_domain = true
