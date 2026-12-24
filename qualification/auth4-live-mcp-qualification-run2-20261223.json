@@ -1,0 +1,118 @@
+{
+  "schema": "neuralsynch.auth4-live-mcp-qualification.v2",
+  "started_at": "2026-12-24T03:03:31.597Z",
+  "completed_at": "2026-12-24T03:03:41.554Z",
+  "cloudflare_endpoint": "https://mcp.neuralsynch.ai/mcp",
+  "deno_rollback_endpoint": "https://neuralsync-mcp.davidahagen-tech.deno.net/mcp",
+  "oauth_client_id": "e44ebab9-6464-456c-8a55-25a4e6ad9129",
+  "skip_recall_flag": true,
+  "token_persisted": false,
+  "enrollment_hold_untouched": "7aaaa309-99ef-4bb6-85d8-306d61d006e7",
+  "checks": {
+    "authenticated_handshake": {
+      "pass": true,
+      "server_info": {
+        "name": "neuralsynch-memory",
+        "version": "1.4.2-pm1-isolated.1"
+      },
+      "tools_count": 62,
+      "has_session_id": true
+    },
+    "continuity_verification": {
+      "pass": true,
+      "cloudflare_version": 960,
+      "deno_version": 960,
+      "cloudflare_sha256": "4bff3b9c2c5a0716fe1649c4f18b1bfa5e052a980325ccc22d6fc292f9b8dc9c",
+      "deno_sha256": "4bff3b9c2c5a0716fe1649c4f18b1bfa5e052a980325ccc22d6fc292f9b8dc9c",
+      "exact_parity": true
+    },
+    "semantic_vector_search": {
+      "pass": true,
+      "search_mode": "hybrid",
+      "results_count": 5,
+      "top_record_titles": [
+        "Owner commercial direction — permit Core à la carte purchases without requiring Multai upgrade",
+        "Owner direction: reverse freemium, Core Companion, AI-led capability discovery and support, subscriber Intelligence Growth outreach",
+        "NeuralSynch Core monthly Capacity allowance is 2,500 NUU"
+      ]
+    },
+    "recall_synthesis": {
+      "pass": true,
+      "skipped_already_verified_in_run1": true,
+      "run1_receipt": "qualification/auth4-live-mcp-qualification-run1-20261223.json",
+      "run1_verified_at": "2026-12-24T02:46:47.381Z",
+      "run1_evidence": {
+        "mentions_2500_nuu": true,
+        "citations_count": 12,
+        "sources_count": 12
+      }
+    },
+    "redirect_error_tool_families": {
+      "pass": true,
+      "cognitive_context": {
+        "pass": true,
+        "top_keys": [
+          "query",
+          "alerts",
+          "counts",
+          "schema",
+          "client_id",
+          "governing",
+          "retrieved",
+          "associated",
+          "project_key",
+          "experiential"
+        ]
+      },
+      "governance_status": {
+        "pass": true,
+        "top_keys": [
+          "schema",
+          "bindings",
+          "client_id",
+          "checked_at",
+          "project_key",
+          "recent_trace",
+          "open_obligations",
+          "epistemic_guarantees",
+          "ai_effectiveness_feed",
+          "companion_projection"
+        ]
+      },
+      "cie_context": {
+        "pass": true,
+        "top_keys": [
+          "schema",
+          "context",
+          "active_practices",
+          "exposure_receipt",
+          "open_expectations",
+          "governing_boundary",
+          "pending_candidates",
+          "typed_relationships",
+          "epistemic_guarantees",
+          "review_flagged_practices"
+        ]
+      }
+    },
+    "see2it_policy_and_tenant_isolation": {
+      "pass": true,
+      "mode": "unenrolled_temp_client_fail_closed_allowlist_parity",
+      "cloudflare_allowlist_denied": true,
+      "deno_allowlist_denied": true,
+      "cloudflare_see2it_preview": "{\"code\":\"42501\",\"details\":null,\"hint\":null,\"message\":\"commitment_connector_not_enabled\"}",
+      "deno_see2it_preview": "{\"code\":\"42501\",\"details\":null,\"hint\":null,\"message\":\"commitment_connector_not_enabled\"}",
+      "cross_tenant_denied": true
+    },
+    "legacy_deno_rollback_intact": {
+      "pass": true,
+      "status_code": 200,
+      "health": {
+        "status": "healthy",
+        "server": "neuralsynch-memory",
+        "timestamp": "2026-12-24T03:03:41.501Z"
+      }
+    }
+  },
+  "all_passed": true
+}
