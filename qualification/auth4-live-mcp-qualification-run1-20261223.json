@@ -1,0 +1,62 @@
+{
+  "schema": "neuralsynch.auth4-live-mcp-qualification.v1",
+  "started_at": "2026-12-24T02:46:35.282Z",
+  "completed_at": "2026-12-24T02:46:47.381Z",
+  "cloudflare_endpoint": "https://mcp.neuralsynch.ai/mcp",
+  "deno_rollback_endpoint": "https://neuralsync-mcp.davidahagen-tech.deno.net/mcp",
+  "oauth_client_id": "1d0887c2-9bdf-4058-beff-192d66707b17",
+  "token_persisted": false,
+  "enrollment_hold_untouched": "7aaaa309-99ef-4bb6-85d8-306d61d006e7",
+  "checks": {
+    "authenticated_handshake": {
+      "pass": true,
+      "server_info": {
+        "name": "neuralsynch-memory",
+        "version": "1.4.2-pm1-isolated.1"
+      },
+      "tools_count": 62,
+      "has_session_id": true
+    },
+    "continuity_verification": {
+      "pass": false,
+      "cloudflare_version": null,
+      "deno_version": 959,
+      "cloudflare_sha256": null,
+      "deno_sha256": "fa2e85fc3923c1fb81d9aa8e85ef84dc0609cd11048517a0ae474180e59b80fb",
+      "exact_parity": false
+    },
+    "semantic_vector_search": {
+      "pass": false,
+      "mode": "unknown",
+      "results_count": 5,
+      "top_record_titles": [
+        "Owner commercial direction — permit Core à la carte purchases without requiring Multai upgrade",
+        "Owner direction: reverse freemium, Core Companion, AI-led capability discovery and support, subscriber Intelligence Growth outreach",
+        "NeuralSynch Core monthly Capacity allowance is 2,500 NUU"
+      ]
+    },
+    "recall_synthesis": {
+      "pass": true,
+      "answer_preview": "According to the memory records, the confirmed monthly NUU Capacity allowance for NeuralSynch Core subscribers is **2,500 NUU**.\n\nThis is established in record [2], which states: \"The Owner confirmed 2,500 NUU monthly Capacity for NeuralSynch Core (free). For ",
+      "mentions_2500_nuu": true,
+      "citations_count": 12,
+      "sources_count": 12
+    },
+    "see2it_and_tenant_isolation": {
+      "pass": false,
+      "see2it_task_id": null,
+      "see2it_version": null,
+      "cross_tenant_denied": true
+    },
+    "legacy_deno_rollback_intact": {
+      "pass": true,
+      "status_code": 200,
+      "health": {
+        "status": "healthy",
+        "server": "neuralsynch-memory",
+        "timestamp": "2026-12-24T02:46:47.514Z"
+      }
+    }
+  },
+  "all_passed": false
+}
