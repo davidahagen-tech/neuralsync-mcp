@@ -4,6 +4,18 @@ import {
 } from "./continuity-tools.ts";
 import { assignmentIndication } from "./assignment-inbox.ts";
 import { RESULT_RESOURCE, resultResourceContents } from "./result-view.ts";
+import {
+  KEENPROMPT_RESOURCE,
+  KEENPROMPT_SKYBRIDGE_MIME,
+  keenpromptResourceContents,
+} from "./keenprompt-mcp-widget.ts";
+import {
+  bindKeenPromptToolArguments,
+  callKeenPromptMcpTool,
+  KEENPROMPT_MCP_INSTRUCTIONS,
+  KEENPROMPT_TOOL_NAMES,
+  KEENPROMPT_TOOLS_SCHEMA,
+} from "./keenprompt-mcp-tool.ts";
 // MCP (Model Context Protocol) implementation for NeuralSynch — v1.0.1 (S187 close)
 // Handles JSON-RPC 2.0 protocol for tool discovery and execution
 // Supports Streamable HTTP transport for Claude Desktop/Web/ChatGPT connectors
@@ -65,6 +77,7 @@ import {
 import {
   authenticateMCPRequest,
   bindToolArguments,
+  DEFAULT_SUPABASE_PUBLISHABLE_KEY,
   DEFAULT_SUPABASE_URL,
   MCPAuthError,
   type MCPPrincipal,
@@ -87,6 +100,7 @@ const SERVER_TOOLS_SCHEMA = [
   ...EFFECTIVENESS_TOOLS_SCHEMA,
   ...CIE_TOOLS_SCHEMA,
   ...TASKMASTER_TOOLS_SCHEMA,
+  ...KEENPROMPT_TOOLS_SCHEMA,
 ];
 
 export interface MCPRequest {
@@ -115,7 +129,8 @@ function statelessAntigravity(principal: MCPPrincipal): boolean {
     const part = principal.accessToken.split(".")[1];
     const payload = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")));
     return payload.sub === principal.userId &&
-      payload.client_id === "88bfe68c-2f42-4558-8700-b31d823a5002";
+      (payload.client_id === "88bfe68c-2f42-4558-8700-b31d823a5002" ||
+        payload.client_id === "1bd98149-9708-4e7c-a6cc-f322a0dfa6cb");
   } catch {
     return false;
   }
@@ -145,6 +160,7 @@ export class MCPServer {
   async handleRequest(
     request: MCPRequest,
     principal?: MCPPrincipal,
+    preferSkybridgeMime = false,
   ): Promise<MCPResponse | null> {
     try {
       switch (request.method) {
@@ -162,6 +178,12 @@ export class MCPServer {
                 COMPANION_RESOURCE,
                 CONTINUITY_RESOURCE,
                 TASKMASTER_RESOURCE,
+                {
+                  ...KEENPROMPT_RESOURCE,
+                  mimeType: preferSkybridgeMime
+                    ? KEENPROMPT_SKYBRIDGE_MIME
+                    : KEENPROMPT_RESOURCE.mimeType,
+                },
               ],
             },
           };
@@ -222,6 +244,21 @@ export class MCPServer {
             },
           };
         case "resources/read":
+          if (request.params?.uri === KEENPROMPT_RESOURCE.uri) {
+            return {
+              jsonrpc: "2.0",
+              id: request.id,
+              result: {
+                contents: [
+                  keenpromptResourceContents({
+                    mimeType: preferSkybridgeMime
+                      ? KEENPROMPT_SKYBRIDGE_MIME
+                      : KEENPROMPT_RESOURCE.mimeType,
+                  }),
+                ],
+              },
+            };
+          }
           if (request.params?.uri === TASKMASTER_RESOURCE.uri) {
             return {
               jsonrpc: "2.0",
@@ -282,7 +319,7 @@ export class MCPServer {
             result: { contents: [resultResourceContents()] },
           };
         case "tools/list":
-          return this.handleToolsList(request);
+          return this.handleToolsList(request, principal);
         case "tools/call":
           return this.handleToolCall(request, principal);
         case "ping":
@@ -310,14 +347,14 @@ export class MCPServer {
       id: request.id,
       result: {
         protocolVersion: "2024-11-05",
-        instructions: CONTINUITY_INSTRUCTIONS,
+        instructions: `${CONTINUITY_INSTRUCTIONS}\n\n${KEENPROMPT_MCP_INSTRUCTIONS}`,
         capabilities: {
           tools: { listChanged: false },
           resources: { listChanged: false },
           prompts: { listChanged: false },
           extensions: {
             "io.modelcontextprotocol/ui": {
-              mimeTypes: ["text/html;profile=mcp-app"],
+              mimeTypes: ["text/html;profile=mcp-app", KEENPROMPT_SKYBRIDGE_MIME],
             },
           },
         },
@@ -329,12 +366,19 @@ export class MCPServer {
     };
   }
 
-  private handleToolsList(request: MCPRequest): MCPResponse {
+  private handleToolsList(request: MCPRequest, principal?: MCPPrincipal): MCPResponse {
+    // Subscriber isolation: ordinary subscribers (zero organizational memberships)
+    // must NEVER enumerate Owner/org continuity, custody, or Taskmaster tool schemas.
+    const tools = principal && principal.tenantRoles.size === 0
+      ? SERVER_TOOLS_SCHEMA.filter((t) =>
+        t.name.startsWith("keenprompt_") || t.name.startsWith("personal_")
+      )
+      : SERVER_TOOLS_SCHEMA;
     return {
       jsonrpc: "2.0",
       id: request.id,
       result: {
-        tools: SERVER_TOOLS_SCHEMA,
+        tools,
       },
     };
   }
@@ -355,7 +399,12 @@ export class MCPServer {
       const boundArgs = principal
         ? bindToolArguments(name, args || {}, principal)
         : (args || {});
-      const result = GOVERNANCE_TOOL_NAMES.has(name)
+      const result: {
+        content: Array<{ type: string; text?: string; [k: string]: unknown }>;
+        structuredContent?: Record<string, unknown>;
+        _meta?: Record<string, unknown>;
+        isError?: boolean;
+      } = GOVERNANCE_TOOL_NAMES.has(name)
         ? await callGovernance(name, boundArgs)
         : CONTINUITY_LIFECYCLE_TOOL_NAMES.has(name)
         ? await callContinuityLifecycle(name, boundArgs)
@@ -365,6 +414,20 @@ export class MCPServer {
         ? await callCie(name, boundArgs)
         : TASKMASTER_TOOL_NAMES.has(name)
         ? await callTaskmaster(name, boundArgs)
+        : KEENPROMPT_TOOL_NAMES.has(name)
+        ? await callKeenPromptMcpTool(
+          name,
+          principal ? bindKeenPromptToolArguments(name, args || {}, principal) : boundArgs,
+          {
+            supabaseUrl: Deno.env.get("SUPABASE_URL") ?? DEFAULT_SUPABASE_URL,
+            supabasePublishableKey: Deno.env.get("SUPABASE_PUBLISHABLE_KEY") ??
+              DEFAULT_SUPABASE_PUBLISHABLE_KEY,
+            issuerResourceUrl: Deno.env.get("MCP_RESOURCE_URL") ??
+              "https://mcp.neuralsynch.ai/mcp",
+            bridgeSecret: Deno.env.get("NS_KEENPROMPT_MCP_BRIDGE_SECRET") ?? "",
+            surface: "owner-staging",
+          },
+        )
         : await this.toolHandler.handleToolCall({
           name,
           arguments: boundArgs,
@@ -378,7 +441,7 @@ export class MCPServer {
           content: [
             ...result.content,
             ...companion.content,
-            ...(name.startsWith("continuity_") || name.startsWith("governance_") || name.startsWith("effectiveness_") || name.startsWith("cie_") || name.startsWith("taskmaster_")
+            ...(name.startsWith("continuity_") || name.startsWith("governance_") || name.startsWith("effectiveness_") || name.startsWith("cie_") || name.startsWith("taskmaster_") || name.startsWith("keenprompt_")
               ? []
               : await assignmentIndication(name, boundArgs, principal)),
           ],
@@ -581,10 +644,11 @@ export class MCPServer {
         const acceptHeader = request.headers.get("Accept") || "";
         const wantsSSE = acceptHeader.includes("text/event-stream");
 
+        const preferSkybridgeMime = url.searchParams.get("host") === "skybridge";
         const requests: MCPRequest[] = Array.isArray(body) ? body : [body];
         const responses: MCPResponse[] = [];
         for (const req of requests) {
-          const response = await this.handleRequest(req, principal);
+          const response = await this.handleRequest(req, principal, preferSkybridgeMime);
           if (response !== null) {
             responses.push(response);
           }
