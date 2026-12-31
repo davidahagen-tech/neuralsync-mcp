@@ -132,7 +132,7 @@ export const KEENPROMPT_TOOLS_SCHEMA = [
     name: "keenprompt_improve",
     title: "NeuralSynch KeenPrompt — Improve Draft Prompt",
     description:
-      "Improve a subscriber's draft prompt using authorized NeuralSynch intelligence while preserving subscriber intent (5 NUU; requires Core KeenPrompt add-on, active 10-day trial, or Multai/higher plan). Opens in the editable KeenPrompt widget — never auto-sends.",
+      "Improve a subscriber's draft prompt using authorized NeuralSynch intelligence while preserving subscriber intent (5 NUU; permanently included free in NeuralSynch Core, active 10-day trial, and all paid plans). Opens in the editable KeenPrompt widget — never auto-sends.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -161,7 +161,7 @@ export const KEENPROMPT_TOOLS_SCHEMA = [
     name: "keenprompt_compose",
     title: "NeuralSynch KeenPrompt — Compose Grounded Prompt",
     description:
-      "Compose a high-leverage grounded prompt from an objective using authorized NeuralSynch intelligence (8 NUU; requires Core KeenPrompt add-on, active 10-day trial, or Multai/higher plan). Opens in the editable KeenPrompt widget — never auto-sends.",
+      "Compose a high-leverage grounded prompt from an objective using authorized NeuralSynch intelligence (8 NUU; permanently included free in NeuralSynch Core, active 10-day trial, and all paid plans). Opens in the editable KeenPrompt widget — never auto-sends.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

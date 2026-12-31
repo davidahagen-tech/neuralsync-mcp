@@ -67,7 +67,7 @@ export interface SubscriberServerOptions extends KeenPromptBridgeOptions {
 export class SubscriberKeenPromptMCPServer {
   private readonly serverInfo = {
     name: "neuralsynch-keenprompt",
-    version: "1.3.0-v75-universal-trial-cross-device",
+    version: "1.4.0-v80-core-keenprompt-parity",
     description:
       "Subscriber-scoped NeuralSynch MCP App: full 29-capability conversational Operating Guide, AI Customer Service & Self-Diagnostics, Private Personal Intelligence Bank, and interactive KeenPrompt follow-up widget for ChatGPT and Claude.",
   };
@@ -250,7 +250,7 @@ export class SubscriberKeenPromptMCPServer {
           surface: "subscriber-keenprompt",
           resource: resourceUrl,
           zero_token_passthrough: true,
-          operating_kb_version: "subscriber-operating-kb-20261231-v4-29caps-universal-trial",
+          operating_kb_version: "subscriber-operating-kb-20261231-v5-29caps-core-keenprompt",
           customer_service_enabled: true,
           subscriber_tools_count: SUBSCRIBER_OPERATING_TOOLS_SCHEMA.length + KEENPROMPT_TOOLS_SCHEMA.length,
         }),
