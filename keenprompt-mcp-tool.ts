@@ -13,7 +13,7 @@
 //     additionally re-verifies live session revocation in Postgres.
 //   - ZERO ENGINE DUPLICATION: Reuses 100% of existing `keenprompt` Edge Function
 //     (30/30/40 scoring, Governance hard caps <=35, Core/Multai/Trial/Add-on
-//     entitlements, $1,000/mo spend guard, 15 NUU charge, 0 NUU cached replay).
+//     entitlements, $1,000/mo spend guard, authoritative configured NUU debit, 0 NUU cached replay).
 // ============================================================================
 
 import { KEENPROMPT_RESOURCE } from "./keenprompt-mcp-widget.ts";
@@ -132,7 +132,7 @@ export const KEENPROMPT_TOOLS_SCHEMA = [
     name: "keenprompt_improve",
     title: "NeuralSynch KeenPrompt — Improve Draft Prompt",
     description:
-      "Improve a subscriber's draft prompt using authorized NeuralSynch intelligence while preserving subscriber intent (5 NUU; permanently included free in NeuralSynch Core, active 10-day trial, and all paid plans). Opens in the editable KeenPrompt widget — never auto-sends.",
+      "Improve a subscriber's draft prompt using authorized NeuralSynch intelligence while preserving subscriber intent (permanently included free in NeuralSynch Core, active 10-day trial, and all paid plans; uses shared Capacity per current authoritative server configuration, 0 NUU on cached replay or failure). Opens in the editable KeenPrompt widget — never auto-sends.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -161,7 +161,7 @@ export const KEENPROMPT_TOOLS_SCHEMA = [
     name: "keenprompt_compose",
     title: "NeuralSynch KeenPrompt — Compose Grounded Prompt",
     description:
-      "Compose a high-leverage grounded prompt from an objective using authorized NeuralSynch intelligence (8 NUU; permanently included free in NeuralSynch Core, active 10-day trial, and all paid plans). Opens in the editable KeenPrompt widget — never auto-sends.",
+      "Compose a high-leverage grounded prompt from an objective using authorized NeuralSynch intelligence (permanently included free in NeuralSynch Core, active 10-day trial, and all paid plans; uses shared Capacity per current authoritative server configuration, 0 NUU on cached replay or failure). Opens in the editable KeenPrompt widget — never auto-sends.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
